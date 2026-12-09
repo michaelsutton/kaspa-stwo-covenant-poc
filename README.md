@@ -6,13 +6,20 @@ Argent defines the actors, state transitions, and lineage. P2SH companions
 run the cryptographic checks using draft BLAKE2s and QM31 opcodes.
 
 ```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 24
+    nodeSpacing: 22
+    padding: 10
+---
 flowchart LR
-    F[Fund] --> S[Setup and fork]
+    F[Fund] --> S["Setup & fork"]
     S --> L1["[0, 8)"] --> L2["[8, 16)"] --> L3["[16, 24)"] --> J[Join]
     S --> M1["[24, 32)"] --> M2["[32, 40)"] --> M3["[40, 47)"] --> J
     S --> R1["[47, 55)"] --> R2["[55, 63)"] --> R3["[63, 70)"] --> J
     S -->|Coordinator UTXO| J
-    J --> A["Accepted receipt (UTXO)"]
+    J --> A[Receipt UTXO]
     classDef lane1 fill:#dcfce7,color:#17332a,stroke:#15803d
     classDef lane2 fill:#dbeafe,color:#1e3a5f,stroke:#1d4ed8
     classDef lane3 fill:#fae8ff,color:#452653,stroke:#a21caf
@@ -107,13 +114,20 @@ consumer authenticates that ID from the funding transaction.
 These two inputs spend separate UTXOs in one transaction.
 
 ```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 24
+    nodeSpacing: 22
+    padding: 10
+---
 flowchart LR
-    K[Companion spent script public key] -->|Pinned by actor| A[Argent checks state]
+    K[Companion SPK] -->|Pinned| A[Argent actor]
     P[Shared payload] --> A
-    P --> V[P2SH checks proof]
-    A --> B[Both pass]
+    P --> V[P2SH verifier]
+    A --> B[Both valid]
     V --> B
-    B --> N[Next covenant output]
+    B --> N[Next output]
 ```
 
 The second input reveals a straight-line verifier redeem script. Setup
