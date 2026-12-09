@@ -1,0 +1,22 @@
+[package]
+name = "kaspa-stwo-covenant-poc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "ISC"
+publish = false
+
+[[test]]
+name = "stwo_staged"
+path = "tests/stwo_staged.rs"
+
+[dev-dependencies]
+argent = { git = "https://github.com/michaelsutton/argent-opcodes", rev = "3b9ce310776a2da98feca41e317444cb6f1b1578" }
+argent-runtime = { git = "https://github.com/michaelsutton/argent-opcodes", rev = "3b9ce310776a2da98feca41e317444cb6f1b1578" }
+blake2 = "0.10.6"
+kaspa-consensus-core = { git = "https://github.com/michaelsutton/rusty-kaspa", rev = "8701782c218b1fc72a58ed6d2fdddd1aaa40b118" }
+kaspa-txscript = { git = "https://github.com/michaelsutton/rusty-kaspa", rev = "8701782c218b1fc72a58ed6d2fdddd1aaa40b118" }
+kaspa-txscript-errors = { git = "https://github.com/michaelsutton/rusty-kaspa", rev = "8701782c218b1fc72a58ed6d2fdddd1aaa40b118" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"

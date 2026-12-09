@@ -1,0 +1,148 @@
+state SetupState {
+    byte[32] preprocessed_root;
+    byte[32] output_digest;
+    byte[37] setup_verifier;
+    byte[37] query_verifier;
+}
+
+state QueryState {
+    cov_id coordinator;
+    byte[32] transcript;
+    byte[37] verifier;
+    int cursor;
+    int end;
+}
+
+state JoinState {
+    byte[32] preprocessed_root;
+    byte[32] output_digest;
+    byte[32] transcript;
+    cov_id left_id;
+    cov_id middle_id;
+    cov_id right_id;
+}
+
+state AcceptedState {
+    byte[32] preprocessed_root;
+    byte[32] output_digest;
+    byte[32] transcript;
+}
+
+actor Setup owns SetupState {
+    entry fork()
+    spawns left by left_id { outputs { branch: Query, } }
+    spawns middle by middle_id { outputs { branch: Query, } }
+    spawns right by right_id { outputs { branch: Query, } }
+    emits next: Join {
+        require(this.activeInputIndex == 0 && tx.inputs.length == 2);
+        require(OpTxInputSpkLen(1) == 37);
+        require(OpTxInputSpkSubstr(1, 0, 37) == byte[](setup_verifier));
+        require(OpTxPayloadLen() == 9080);
+        require(OpTxPayloadSubstr(6808, 6840) == byte[](preprocessed_root));
+        require(OpTxPayloadSubstr(9048, 9080) == byte[](output_digest));
+        byte[32] transcript_hash = blake2s(OpTxPayloadSubstr(6808, 9048));
+
+        QueryState left_state = {
+            coordinator: self.cov_id,
+            transcript: transcript_hash,
+            verifier: query_verifier,
+            cursor: 0,
+            end: 24,
+        };
+        QueryState middle_state = {
+            coordinator: self.cov_id,
+            transcript: transcript_hash,
+            verifier: query_verifier,
+            cursor: 24,
+            end: 47,
+        };
+        QueryState right_state = {
+            coordinator: self.cov_id,
+            transcript: transcript_hash,
+            verifier: query_verifier,
+            cursor: 47,
+            end: 70,
+        };
+        unrestricted(left.outputs.branch.value);
+        unrestricted(middle.outputs.branch.value);
+        unrestricted(right.outputs.branch.value);
+        require left.outputs become { branch <- Query(left_state), };
+        require middle.outputs become { branch <- Query(middle_state), };
+        require right.outputs become { branch <- Query(right_state), };
+
+        JoinState joined = {
+            preprocessed_root: preprocessed_root,
+            output_digest: output_digest,
+            transcript: transcript_hash,
+            left_id: left_id,
+            middle_id: middle_id,
+            right_id: right_id,
+        };
+        unrestricted(next.value);
+        become next <- Join(joined);
+    }
+}
+
+actor Query owns QueryState {
+    entry advance() emits next: Query {
+        require(this.activeInputIndex == 0 && tx.inputs.length == 2);
+        require(OpTxInputSpkLen(1) == 37);
+        require(OpTxInputSpkSubstr(1, 0, 37) == byte[](verifier));
+        require(OpTxPayloadLen() == 14400);
+        require(cursor < end);
+        require(OpTxPayloadSubstr(0, 4) == OpNum2Bin(cursor, 4));
+        require(blake2s(OpTxPayloadSubstr(4, 2244)) == transcript);
+
+        QueryState advanced = {
+            coordinator: coordinator,
+            transcript: transcript,
+            verifier: verifier,
+            cursor: cursor + 1,
+            end: end,
+        };
+        unrestricted(next.value);
+        become next <- Query(advanced);
+    }
+
+    entry finish() emits none {
+        require(cursor == end);
+        require(coordinator.co_spent());
+    }
+}
+
+actor Join owns JoinState {
+    entry accept()
+    observes left by self.left_id { inputs { branch: Query, } }
+    observes middle by self.middle_id { inputs { branch: Query, } }
+    observes right by self.right_id { inputs { branch: Query, } }
+    emits next: Accepted {
+        require(left.inputs.branch.cursor == 24 && left.inputs.branch.end == 24);
+        require(middle.inputs.branch.cursor == 47 && middle.inputs.branch.end == 47);
+        require(right.inputs.branch.cursor == 70 && right.inputs.branch.end == 70);
+        require(left.inputs.branch.coordinator == self.cov_id && left.inputs.branch.transcript == transcript);
+        require(middle.inputs.branch.coordinator == self.cov_id && middle.inputs.branch.transcript == transcript);
+        require(right.inputs.branch.coordinator == self.cov_id && right.inputs.branch.transcript == transcript);
+
+        AcceptedState verified = {
+            preprocessed_root: preprocessed_root,
+            output_digest: output_digest,
+            transcript: transcript,
+        };
+        unrestricted(next.value);
+        become next <- Accepted(verified);
+    }
+}
+
+actor Accepted owns AcceptedState {
+    entry preserve() emits next: Accepted {
+        require(next.value == self.value);
+        become next <- self;
+    }
+}
+
+app StwoStagedVerifier {
+    actor Setup;
+    actor Query;
+    actor Join;
+    actor Accepted;
+}

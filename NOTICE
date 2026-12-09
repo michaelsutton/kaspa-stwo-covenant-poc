@@ -1,0 +1,11 @@
+Stwo covenant proof of concept
+
+The staged Argent contracts and integration harness derive from the Argent
+experiment. The original Argent ISC license is included in LICENSE.
+
+The proof fixture, circuit export, and adapted verifier logic derive from Alex
+(@saefstroem)'s Rusty Kaspa PR #1195, commit
+72935bfc30252ab0d8cb557863a5f99cdcad65e0. The original Rusty Kaspa ISC license
+is included at licenses/rusty-kaspa-ISC.txt.
+
+https://github.com/kaspanet/rusty-kaspa/pull/1195
