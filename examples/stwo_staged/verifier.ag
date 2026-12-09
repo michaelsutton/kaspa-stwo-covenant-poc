@@ -1,14 +1,14 @@
+import "./setup.ag" as setup;
+import "./query.ag" as query;
+
 state SetupState {
     byte[32] preprocessed_root;
     byte[32] output_digest;
-    byte[37] setup_verifier;
-    byte[37] query_verifier;
 }
 
 state QueryState {
     cov_id coordinator;
     byte[32] transcript;
-    byte[37] verifier;
     int cursor;
     int end;
 }
@@ -34,32 +34,28 @@ actor Setup owns SetupState {
     spawns middle by middle_id { outputs { branch: Query, } }
     spawns right by right_id { outputs { branch: Query, } }
     emits next: Join {
-        require(this.activeInputIndex == 0 && tx.inputs.length == 2);
-        require(OpTxInputSpkLen(1) == 37);
-        require(OpTxInputSpkSubstr(1, 0, 37) == byte[](setup_verifier));
+        require(tx.inputs.length == 1);
         require(OpTxPayloadLen() == 9080);
         require(OpTxPayloadSubstr(6808, 6840) == byte[](preprocessed_root));
         require(OpTxPayloadSubstr(9048, 9080) == byte[](output_digest));
+        setup::verify_setup();
         byte[32] transcript_hash = blake2s(OpTxPayloadSubstr(6808, 9048));
 
         QueryState left_state = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            verifier: query_verifier,
             cursor: 0,
             end: 24,
         };
         QueryState middle_state = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            verifier: query_verifier,
             cursor: 24,
             end: 47,
         };
         QueryState right_state = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            verifier: query_verifier,
             cursor: 47,
             end: 70,
         };
@@ -85,18 +81,16 @@ actor Setup owns SetupState {
 
 actor Query owns QueryState {
     entry advance() emits next: Query {
-        require(this.activeInputIndex == 0 && tx.inputs.length == 2);
-        require(OpTxInputSpkLen(1) == 37);
-        require(OpTxInputSpkSubstr(1, 0, 37) == byte[](verifier));
+        require(tx.inputs.length == 1);
         require(OpTxPayloadLen() == 14400);
         require(cursor < end);
         require(OpTxPayloadSubstr(0, 4) == OpNum2Bin(cursor, 4));
         require(blake2s(OpTxPayloadSubstr(4, 2244)) == transcript);
+        query::verify_query(cursor);
 
         QueryState advanced = {
             coordinator: coordinator,
             transcript: transcript,
-            verifier: verifier,
             cursor: cursor + 1,
             end: end,
         };

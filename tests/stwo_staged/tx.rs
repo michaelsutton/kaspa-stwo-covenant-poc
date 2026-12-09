@@ -11,32 +11,26 @@ use kaspa_consensus_core::{
     tx::{PopulatedTransaction, ScriptPublicKey, Transaction, TransactionOutpoint, UtxoEntry, VerifiableTransaction},
 };
 use kaspa_txscript::{
-    EngineCtx, TxScriptEngine, caches::Cache, covenants::CovenantsContext, p2sh_sig_scanner, pay_to_script_hash_script,
-    pay_to_script_hash_signature_script, script_class::ScriptClass,
+    EngineCtx, TxScriptEngine, caches::Cache, covenants::CovenantsContext, opcodes::codes::OpTrue, p2sh_sig_scanner,
+    pay_to_script_hash_script, pay_to_script_hash_signature_script, script_class::ScriptClass,
 };
 
 pub(super) const TRANSACTION_FEE: u64 = SOMPI_PER_KASPA / 2;
 pub(super) const BRANCH_VALUE: u64 = 20 * SOMPI_PER_KASPA;
-pub(super) const COMPANION_VALUE: u64 = SOMPI_PER_KASPA;
+pub(super) const TEST_FUNDING_VALUE: u64 = 2 * SOMPI_PER_KASPA;
 pub(super) const JOIN_VALUE: u64 = 2 * SOMPI_PER_KASPA;
 
-pub(super) struct Companion {
+pub(super) struct FundingScript {
     pub spk: ScriptPublicKey,
     signature_script: Vec<u8>,
 }
 
-impl Companion {
-    pub fn new(redeem_script: Vec<u8>) -> Self {
+impl FundingScript {
+    pub fn new() -> Self {
+        let redeem_script = vec![OpTrue];
         let spk = pay_to_script_hash_script(&redeem_script);
-        let signature_script = pay_to_script_hash_signature_script(redeem_script, Vec::new()).expect("companion redeem script fits");
+        let signature_script = pay_to_script_hash_signature_script(redeem_script, Vec::new()).expect("funding redeem script fits");
         Self { spk, signature_script }
-    }
-
-    pub fn commitment(&self) -> [u8; 37] {
-        let mut bytes = [0; 37];
-        bytes[..2].copy_from_slice(&self.spk.version().to_be_bytes());
-        bytes[2..].copy_from_slice(self.spk.script());
-        bytes
     }
 
     pub fn spend<'a>(&self, context: TxContext<'a>, output: &Coin) -> TxContext<'a> {
@@ -61,12 +55,14 @@ struct StageMetrics {
     transactions: usize,
     bytes: u64,
     total_bytes: u64,
+    signature_bytes: usize,
     compute: u64,
     total_compute: u64,
     transient: u64,
     total_transient: u64,
     storage: u64,
-    companion_units: u64,
+    script_units: u64,
+    total_script_units: u64,
     fees: u64,
 }
 
@@ -93,6 +89,7 @@ impl Ledger {
         assert_eq!(transaction.lock_time, 0);
         assert!(!transaction.inputs.is_empty() && transaction.inputs.len() <= params.max_tx_inputs);
         assert!(!transaction.outputs.is_empty() && transaction.outputs.len() <= params.max_tx_outputs);
+        assert_eq!(transaction.inputs.len(), if stage == "join" { 4 } else { 1 });
 
         let mut spent = HashSet::new();
         let entries = transaction
@@ -137,7 +134,7 @@ impl Ledger {
         let sig_cache = Cache::new(100);
         let sighashes = SigHashReusedValuesUnsync::new();
         let covenants = CovenantsContext::from_tx(&populated).expect("covenant bindings validate");
-        let mut companion_units = 0;
+        let mut script_units = 0;
         for (index, (input, entry)) in populated.populated_inputs().enumerate() {
             assert!(input.compute_commit.compute_budget().is_some());
             let mut vm = TxScriptEngine::from_transaction_input_with_script_units_limit(
@@ -150,9 +147,7 @@ impl Ledger {
                 input.compute_commit.allowed_script_units(),
             );
             vm.execute().unwrap_or_else(|err| panic!("ledger rejected {stage} input {index}: {err}"));
-            if index == 1 && matches!(stage, "setup/fork" | "query") {
-                companion_units = vm.used_script_units().0;
-            }
+            script_units += vm.used_script_units().0;
         }
         transaction.set_storage_mass(storage);
         transaction.finalize();
@@ -162,12 +157,15 @@ impl Ledger {
         let bytes = transaction_estimated_serialized_size(&transaction);
         metrics.bytes = metrics.bytes.max(bytes);
         metrics.total_bytes += bytes;
+        let signature_bytes = transaction.inputs.iter().map(|input| input.signature_script.len()).sum();
+        metrics.signature_bytes = metrics.signature_bytes.max(signature_bytes);
         metrics.compute = metrics.compute.max(non_contextual.compute_mass);
         metrics.total_compute += non_contextual.compute_mass;
         metrics.transient = metrics.transient.max(non_contextual.transient_mass);
         metrics.total_transient += non_contextual.transient_mass;
         metrics.storage = metrics.storage.max(storage);
-        metrics.companion_units = metrics.companion_units.max(companion_units);
+        metrics.script_units = metrics.script_units.max(script_units);
+        metrics.total_script_units += script_units;
         metrics.fees += fee;
 
         for outpoint in spent {
@@ -193,32 +191,36 @@ impl Ledger {
     }
 
     pub fn report(&self) {
-        println!("stage           count  max bytes  max compute  max transient  max storage  max companion units  total sompi fees");
+        println!(
+            "stage           count  max bytes  max sigscript  max compute  max transient  max storage  max transaction units  total sompi fees"
+        );
         for (stage, metrics) in &self.stages {
             println!(
-                "{stage:15} {:>5} {:>10} {:>12} {:>14} {:>12} {:>20} {:>17}",
+                "{stage:15} {:>5} {:>10} {:>14} {:>12} {:>14} {:>12} {:>22} {:>17}",
                 metrics.transactions,
                 metrics.bytes,
+                metrics.signature_bytes,
                 metrics.compute,
                 metrics.transient,
                 metrics.storage,
-                metrics.companion_units,
+                metrics.script_units,
                 metrics.fees
             );
         }
         let honest = self.stages.iter().filter(|&(stage, _)| *stage != "test forgery").map(|(_, metrics)| metrics);
-        let (count, bytes, compute, transient, fees) =
-            honest.fold((0, 0, 0, 0, 0), |(count, bytes, compute, transient, fees), stage| {
+        let (count, bytes, compute, transient, units, fees) =
+            honest.fold((0, 0, 0, 0, 0, 0), |(count, bytes, compute, transient, units, fees), stage| {
                 (
                     count + stage.transactions,
                     bytes + stage.total_bytes,
                     compute + stage.total_compute,
                     transient + stage.total_transient,
+                    units + stage.total_script_units,
                     fees + stage.fees,
                 )
             });
         println!(
-            "honest totals: {count} transactions, {bytes} estimated serialized bytes, {compute} compute mass, {transient} transient mass, {fees} sompi fees"
+            "honest totals: {count} transactions, {bytes} estimated serialized bytes, {compute} compute mass, {transient} transient mass, {units} script units, {fees} sompi fees"
         );
     }
 }

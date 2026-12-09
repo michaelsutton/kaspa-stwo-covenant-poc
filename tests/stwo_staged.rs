@@ -14,8 +14,5 @@ mod tx;
 #[test]
 fn verifies_70_query_recursion_proof_through_argent_covenants() {
     let fixture = fixture::load_fixture();
-    let setup_kernel = setup::build();
-    let query_kernel = query::build();
-    println!("setup redeem script: {} bytes, query redeem script: {} bytes", setup_kernel.len(), query_kernel.len());
-    actors::run(&fixture, setup_kernel, query_kernel);
+    actors::run(&fixture);
 }

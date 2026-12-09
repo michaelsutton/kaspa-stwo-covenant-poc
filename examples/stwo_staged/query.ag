@@ -1,0 +1,28 @@
+// One opening of the fixed, blowup-two, fold-step-one Cairo recursion profile.
+import "./query_openings.ag" as openings;
+import "./query_samples.ag" as samples;
+
+const int QUERY_COUNT = 70;
+const int DOMAIN_SIZE = 4194304;
+const int CHANNEL_SEED = 2212;
+
+fn verify_query(int slot) {
+    require(slot >= 0 && slot < QUERY_COUNT);
+    int position = draw_position(slot);
+    openings::verify_trace_openings(position);
+    openings::verify_fri_openings(position);
+    byte[8] point = openings::circle_point(position);
+    byte[4] x = byte[4](point.slice(0, 4));
+    byte[4] y = byte[4](point.slice(4, 8));
+    byte[16] deep = samples::deep_quotient(x, y);
+    openings::verify_fri_folds(position, point, deep);
+}
+
+// Each Fiat–Shamir draw emits eight little-endian positions.
+fn draw_position(int slot) -> int {
+    byte[] seed = OpTxPayloadSubstr(CHANNEL_SEED, CHANNEL_SEED + 32);
+    byte[32] digest = blake2s(byte[](seed + OpNum2Bin(slot / 8, 5)));
+    int offset = 4 * (slot % 8);
+    byte[] word = byte[](digest.slice(offset, offset + 4) + byte[1](0x00));
+    return OpBin2Num(word) % DOMAIN_SIZE;
+}

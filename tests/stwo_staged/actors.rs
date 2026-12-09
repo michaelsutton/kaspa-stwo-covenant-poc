@@ -1,17 +1,19 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use argent::builder::{ArtifactValue, BuilderError, EntryCall, TxBuilder, TxContext, execute_input_with_covenants, state_with};
 use argent_runtime::state;
 use blake2::{Blake2s256, Digest};
 use kaspa_consensus_core::{
     Hash,
-    tx::{CovenantBinding, Transaction},
+    hashing::sighash::SigHashReusedValuesUnsync,
+    tx::{CovenantBinding, PopulatedTransaction, Transaction},
 };
-use kaspa_txscript::opcodes::codes::OpTrue;
+use kaspa_txscript::parse_script;
 
 use super::{
-    fixture::{CONTEXT_LEN, Fixture, PREFIX_LEN, QUERY_LEN},
-    tx::{BRANCH_VALUE, COMPANION_VALUE, Coin, Companion, JOIN_VALUE, Ledger, TRANSACTION_FEE},
+    fixture::{CLAIMED_SUMS, CONTEXT_LEN, Fixture, OodsLayout, PREFIX_LEN, QUERY_LEN},
+    query::record_layout,
+    tx::{BRANCH_VALUE, Coin, FundingScript, JOIN_VALUE, Ledger, TEST_FUNDING_VALUE, TRANSACTION_FEE},
 };
 
 const PARTITIONS: [(u32, u32); 3] = [(0, 24), (24, 47), (47, 70)];
@@ -25,15 +27,12 @@ struct Branch {
     cursor: u32,
     end: u32,
     actor: Coin,
-    companion: Coin,
 }
 
 struct Session<'a> {
     builder: TxBuilder<'a>,
     fixture: &'a Fixture,
     transcript: [u8; 32],
-    setup: Companion,
-    query: Companion,
 }
 
 impl Session<'_> {
@@ -41,8 +40,6 @@ impl Session<'_> {
         state! {
             preprocessed_root: self.fixture.root,
             output_digest: self.fixture.digest,
-            setup_verifier: self.setup.commitment(),
-            query_verifier: self.query.commitment(),
         }
     }
 
@@ -50,7 +47,6 @@ impl Session<'_> {
         state! {
             coordinator: coordinator,
             transcript: self.transcript,
-            verifier: self.query.commitment(),
             cursor: i64::from(cursor),
             end: i64::from(end),
         }
@@ -70,8 +66,14 @@ impl Session<'_> {
         state
     }
 
-    fn fork(&self, actor: &Coin, companion: &Coin, kernel: &Companion, payload: Vec<u8>) -> Result<Transaction, BuilderError> {
-        let context = TxContext::new().payload(payload).actor_input(
+    fn fork(&self, actor: &Coin, payload: Vec<u8>) -> Result<Transaction, BuilderError> {
+        // The setup verifier must reject a bad context even when its successor states match that context.
+        let transcript = Blake2s256::digest(&payload[PREFIX_LEN..PREFIX_LEN + CONTEXT_LEN]).to_vec();
+        let with_transcript = |mut state: State| {
+            state.insert("transcript".to_string(), ArtifactValue::Bytes(transcript.clone()));
+            state
+        };
+        let mut context = TxContext::new().payload(payload).actor_input(
             "Setup",
             self.setup_state(),
             EntryCall::new("fork"),
@@ -79,13 +81,16 @@ impl Session<'_> {
             actor.entry.clone(),
             0,
         );
-        let mut context = kernel.spend(context, companion);
         for (group, (start, end)) in GROUPS.into_iter().zip(PARTITIONS) {
-            context = context.actor_genesis_output(0, group, "Query", self.query_state(actor.covenant(), start, end), BRANCH_VALUE);
+            let state = with_transcript(self.query_state(actor.covenant(), start, end));
+            context = context.actor_genesis_output(0, group, "Query", state, BRANCH_VALUE);
         }
         let context = context.actor_output(
             "Join",
-            state_with(|state| self.join_state(GROUPS.map(|group| state.genesis_covenant_id(0, group).expect("spawn ID available")))),
+            state_with(|state| {
+                let branch_ids = GROUPS.map(|group| state.genesis_covenant_id(0, group).expect("spawn ID available"));
+                with_transcript(self.join_state(branch_ids))
+            }),
             CovenantBinding::new(0, actor.covenant()),
             JOIN_VALUE,
         );
@@ -119,9 +124,8 @@ impl Session<'_> {
                 self.query_state(coordinator, branch.cursor + 1, branch.end),
                 CovenantBinding::new(0, branch.actor.covenant()),
                 branch.actor.entry.amount - TRANSACTION_FEE,
-            )
-            .output(self.query.spk.clone(), None, branch.companion.entry.amount);
-        self.builder.build(&self.query.spend(context, &branch.companion))
+            );
+        self.builder.build(&context)
     }
 
     fn join(&self, actor: &Coin, branch_ids: [Hash; 3], branches: &[Branch; 3], receipt: State) -> Result<Transaction, BuilderError> {
@@ -161,47 +165,55 @@ fn reject_input(result: Result<Transaction, BuilderError>, expected_input: usize
     );
 }
 
-pub(super) fn run(fixture: &Fixture, setup_kernel: Vec<u8>, query_kernel: Vec<u8>) {
+pub(super) fn run(fixture: &Fixture) {
     let build_dir = tempfile::tempdir().expect("actor build directory");
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/stwo_staged/verifier.ag");
+    let compile_started = Instant::now();
     let artifact = argent::build_file(source, build_dir.path()).expect("compile .ag actors to covenant scripts");
-    let setup = Companion::new(setup_kernel);
-    let query = Companion::new(query_kernel);
+    println!("compiled actor artifact in {:.2?}", compile_started.elapsed());
+    for (name, contract) in &artifact.sil_abi.contracts {
+        let script = &contract.compiled.bytecode;
+        println!("{name} actor redeem: {} bytes", script.len());
+        for opcode in parse_script::<PopulatedTransaction<'_>, SigHashReusedValuesUnsync>(script) {
+            let opcode = opcode.expect("compiled actor script parses").value();
+            // The earlier draft used these three opcode slots for VM loops.
+            assert!(!(0xdf..=0xe1).contains(&opcode), "{name} used a draft loop opcode");
+        }
+    }
+    // Reuse the compiled and checked artifact across every transaction in the run.
     let session = Session {
         builder: TxBuilder::new(&artifact).expect("valid actor artifact"),
         transcript: Blake2s256::digest(&fixture.context).into(),
         fixture,
-        setup,
-        query,
     };
 
     let mut ledger = Ledger::default();
-    let funding = Companion::new(vec![OpTrue]);
-    let setup_value = 3 * BRANCH_VALUE + JOIN_VALUE - COMPANION_VALUE + TRANSACTION_FEE;
-    let funding_value = setup_value + 6 * COMPANION_VALUE + TRANSACTION_FEE;
+    let funding = FundingScript::new();
+    let setup_value = 3 * BRANCH_VALUE + JOIN_VALUE + TRANSACTION_FEE;
+    let funding_value = setup_value + TEST_FUNDING_VALUE + TRANSACTION_FEE;
     let seed = ledger.fund(funding.spk.clone(), funding_value);
-    let mut launch = funding
+    let launch = funding
         .spend(TxContext::new(), &seed)
         .actor_genesis_output(0, "launch::session", "Setup", session.setup_state(), setup_value)
-        .output(session.setup.spk.clone(), None, COMPANION_VALUE);
-    for _ in PARTITIONS {
-        launch = launch.output(session.query.spk.clone(), None, COMPANION_VALUE);
-    }
-    launch = launch.output(funding.spk.clone(), None, 2 * COMPANION_VALUE);
-    let launch = session.builder.build(&launch).expect("fund the actor and its companion inputs");
-    let [setup_actor, setup_coin, left_coin, middle_coin, right_coin, impostor] =
-        ledger.accept("fund", launch).try_into().expect("funding outputs");
+        .output(funding.spk.clone(), None, TEST_FUNDING_VALUE);
+    let launch = session.builder.build(&launch).expect("fund the setup actor");
+    let [setup_actor, impostor] = ledger.accept("fund", launch).try_into().expect("funding outputs");
     let statement = [fixture.prefix.as_slice(), &fixture.context, &fixture.digest].concat();
     assert_eq!(statement.len(), SETUP_SIZE);
-    let mut wrong_statement = statement.clone();
-    wrong_statement[SETUP_SIZE - 1] ^= 1;
-    reject_input(session.fork(&setup_actor, &setup_coin, &session.setup, wrong_statement), 0, "altered output digest");
-    let mut wrong_setup = statement.clone();
-    wrong_setup[0] ^= 1;
-    reject_input(session.fork(&setup_actor, &setup_coin, &session.setup, wrong_setup), 1, "altered setup witness");
-    reject_input(session.fork(&setup_actor, &impostor, &funding, statement.clone()), 0, "substituted companion script");
+    let offsets = OodsLayout::for_circuit();
+    for (label, offset) in [
+        ("altered output digest", SETUP_SIZE - 1),
+        ("altered public LogUp sum", CLAIMED_SUMS),
+        ("altered composition sample", offsets.trace[0]),
+        ("altered DEEP context", PREFIX_LEN + 1168),
+        ("altered FRI challenge context", PREFIX_LEN + 800),
+    ] {
+        let mut tampered = statement.clone();
+        tampered[offset] ^= 1;
+        reject_input(session.fork(&setup_actor, tampered), 0, label);
+    }
 
-    let fork = session.fork(&setup_actor, &setup_coin, &session.setup, statement).expect("authenticate setup and fork");
+    let fork = session.fork(&setup_actor, statement).expect("authenticate setup and fork");
     let [left, middle, right, coordinator] = ledger.accept("setup/fork", fork).try_into().expect("fork outputs");
     assert_eq!(coordinator.covenant(), setup_actor.covenant());
     let branch_ids = [left.covenant(), middle.covenant(), right.covenant()];
@@ -212,16 +224,21 @@ pub(super) fn run(fixture: &Fixture, setup_kernel: Vec<u8>, query_kernel: Vec<u8
         cursor: PARTITIONS[index].0,
         end: PARTITIONS[index].1,
         actor: [&left, &middle, &right][index].clone(),
-        companion: [&left_coin, &middle_coin, &right_coin][index].clone(),
     });
     reject_input(session.join(&coordinator, branch_ids, &branches, session.receipt_state()), 0, "premature join");
     let coordinator_id = coordinator.covenant();
-    let mut wrong_query = session.query_payload(0);
-    wrong_query[QUERY_SIZE - 1] ^= 1;
-    reject_input(session.advance(coordinator_id, &branches[0], wrong_query), 1, "altered query witness");
-    let mut wrong_context = session.query_payload(0);
-    wrong_context[4] ^= 1;
-    reject_input(session.advance(coordinator_id, &branches[0], wrong_context), 0, "altered query transcript");
+    let layout = record_layout();
+    let record_start = 4 + CONTEXT_LEN;
+    for (label, offset) in [
+        ("altered query transcript", 4),
+        ("altered trace authentication path", record_start + layout.trace_paths[2]),
+        ("altered FRI witness", record_start + layout.fri_values[1]),
+        ("altered FRI authentication path", record_start + layout.fri_paths[0]),
+    ] {
+        let mut tampered = session.query_payload(0);
+        tampered[offset] ^= 1;
+        reject_input(session.advance(coordinator_id, &branches[0], tampered), 0, label);
+    }
     reject_input(session.advance(coordinator_id, &branches[0], session.query_payload(1)), 0, "skip to a later slot");
 
     // Independent covenant IDs keep each branch live while the other two advance.
@@ -234,9 +251,9 @@ pub(super) fn run(fixture: &Fixture, setup_kernel: Vec<u8>, query_kernel: Vec<u8
             let tx = session
                 .advance(coordinator_id, branch, session.query_payload(slot))
                 .unwrap_or_else(|err| panic!("query {slot} failed: {err}"));
-            let [actor, companion] = ledger.accept("query", tx).try_into().expect("query outputs");
+            let [actor] = ledger.accept("query", tx).try_into().expect("one query output");
             assert_eq!(actor.covenant(), branch.actor.covenant());
-            *branch = Branch { cursor: slot + 1, end: branch.end, actor, companion };
+            *branch = Branch { cursor: slot + 1, end: branch.end, actor };
             if slot == 0 {
                 reject_input(session.advance(coordinator_id, branch, session.query_payload(slot)), 0, "replayed slot");
             }
