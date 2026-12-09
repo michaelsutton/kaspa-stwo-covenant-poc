@@ -6,13 +6,20 @@ Argent defines the actors, state transitions, and lineage. P2SH companions
 run the cryptographic checks using draft BLAKE2s and QM31 opcodes.
 
 ```mermaid
-flowchart TD
-    F[Fund Setup] --> S[Verify setup and fork]
-    S --> L1["Batch [0, 8)"] --> L2["Batch [8, 16)"] --> L3["Batch [16, 24)"] --> J[Join]
-    S --> M1["Batch [24, 32)"] --> M2["Batch [32, 40)"] --> M3["Batch [40, 47)"] --> J
-    S --> R1["Batch [47, 55)"] --> R2["Batch [55, 63)"] --> R3["Batch [63, 70)"] --> J
+---
+config:
+  flowchart:
+    rankSpacing: 24
+    nodeSpacing: 22
+    padding: 10
+---
+flowchart LR
+    F[Fund] --> S["Setup & fork"]
+    S --> L1["[0, 8)"] --> L2["[8, 16)"] --> L3["[16, 24)"] --> J[Join]
+    S --> M1["[24, 32)"] --> M2["[32, 40)"] --> M3["[40, 47)"] --> J
+    S --> R1["[47, 55)"] --> R2["[55, 63)"] --> R3["[63, 70)"] --> J
     S -->|Coordinator UTXO| J
-    J --> A["Accepted receipt (UTXO)"]
+    J --> A[Receipt UTXO]
     classDef lane1 fill:#dcfce7,color:#17332a,stroke:#15803d
     classDef lane2 fill:#dbeafe,color:#1e3a5f,stroke:#1d4ed8
     classDef lane3 fill:#fae8ff,color:#452653,stroke:#a21caf
@@ -104,19 +111,27 @@ consumer authenticates that ID from the funding transaction.
 
 ### The temporary second script
 
+These two inputs spend separate UTXOs in one transaction.
+
 ```mermaid
-flowchart TD
-    K[Companion spent script public key] -->|Pinned by actor| A[Argent actor input]
-    P[Shared transaction payload] --> A
-    P --> V[P2SH companion verifies proof checks]
-    A --> B[Both inputs succeed]
+---
+config:
+  flowchart:
+    rankSpacing: 24
+    nodeSpacing: 22
+    padding: 10
+---
+flowchart LR
+    K[Companion SPK] -->|Pinned| A[Argent actor]
+    P[Shared payload] --> A
+    P --> V[P2SH verifier]
+    A --> B[Both valid]
     V --> B
-    B --> N[Next covenant output]
+    B --> N[Next output]
 ```
 
-The default Setup and Query spends each have an Argent actor input and a
-second P2SH input. The second input reveals a straight-line verifier redeem
-script. Setup pins its complete spent script public key and checks the
+The second input reveals a straight-line verifier redeem script. Setup
+pins its complete spent script public key and checks the
 public statement. Each Query actor pins the complete spent script public
 key for its batch width and checks the context, cursor, and successor
 state. The actor and companion read the same transaction payload and both
