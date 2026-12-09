@@ -1,5 +1,7 @@
 #[path = "stwo_staged/actors.rs"]
 mod actors;
+#[path = "stwo_staged/batch_sweep.rs"]
+mod batch_sweep;
 #[path = "stwo_staged/emitter.rs"]
 mod emitter;
 #[path = "stwo_staged/fixture.rs"]

@@ -4,33 +4,39 @@ use argent::builder::{TxContext, covenant_engine_flags};
 use kaspa_consensus_core::{
     Hash,
     config::params::MAINNET_PARAMS,
-    constants::{MAX_SCRIPT_PUBLIC_KEY_VERSION, MAX_SOMPI, SOMPI_PER_KASPA, TX_VERSION_TOCCATA},
+    constants::{MAX_SOMPI, SOMPI_PER_KASPA, TX_VERSION_TOCCATA},
     hashing::sighash::SigHashReusedValuesUnsync,
     mass::{MassCalculator, transaction_estimated_serialized_size},
     subnets::SUBNETWORK_ID_NATIVE,
     tx::{PopulatedTransaction, ScriptPublicKey, Transaction, TransactionOutpoint, UtxoEntry, VerifiableTransaction},
 };
 use kaspa_txscript::{
-    EngineCtx, TxScriptEngine, caches::Cache, covenants::CovenantsContext, opcodes::codes::OpTrue, p2sh_sig_scanner,
-    pay_to_script_hash_script, pay_to_script_hash_signature_script, script_class::ScriptClass,
+    EngineCtx, TxScriptEngine, caches::Cache, covenants::CovenantsContext, p2sh_sig_scanner, pay_to_script_hash_script,
+    pay_to_script_hash_signature_script, script_class::ScriptClass,
 };
 
 pub(super) const TRANSACTION_FEE: u64 = SOMPI_PER_KASPA / 2;
 pub(super) const BRANCH_VALUE: u64 = 20 * SOMPI_PER_KASPA;
-pub(super) const TEST_FUNDING_VALUE: u64 = 2 * SOMPI_PER_KASPA;
+pub(super) const COMPANION_VALUE: u64 = SOMPI_PER_KASPA;
 pub(super) const JOIN_VALUE: u64 = 2 * SOMPI_PER_KASPA;
 
-pub(super) struct FundingScript {
+pub(super) struct Companion {
     pub spk: ScriptPublicKey,
     signature_script: Vec<u8>,
 }
 
-impl FundingScript {
-    pub fn new() -> Self {
-        let redeem_script = vec![OpTrue];
+impl Companion {
+    pub fn new(redeem_script: Vec<u8>) -> Self {
         let spk = pay_to_script_hash_script(&redeem_script);
-        let signature_script = pay_to_script_hash_signature_script(redeem_script, Vec::new()).expect("funding redeem script fits");
+        let signature_script = pay_to_script_hash_signature_script(redeem_script, Vec::new()).expect("companion redeem script fits");
         Self { spk, signature_script }
+    }
+
+    pub fn commitment(&self) -> [u8; 37] {
+        let mut bytes = [0; 37];
+        bytes[..2].copy_from_slice(&self.spk.version().to_be_bytes());
+        bytes[2..].copy_from_slice(self.spk.script());
+        bytes
     }
 
     pub fn spend<'a>(&self, context: TxContext<'a>, output: &Coin) -> TxContext<'a> {
@@ -50,12 +56,22 @@ impl Coin {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct TxMeasurement {
+    pub payload_bytes: usize,
+    pub estimated_bytes: u64,
+    pub sigscript_bytes: Vec<usize>,
+    pub compute_mass: u64,
+    pub transient_mass: u64,
+    pub storage_mass: u64,
+    pub input_units: Vec<u64>,
+}
+
 #[derive(Default)]
 struct StageMetrics {
     transactions: usize,
     bytes: u64,
     total_bytes: u64,
-    signature_bytes: usize,
     compute: u64,
     total_compute: u64,
     transient: u64,
@@ -81,7 +97,11 @@ impl Ledger {
         Coin { outpoint, entry }
     }
 
-    pub fn accept(&mut self, stage: &'static str, mut transaction: Transaction) -> Vec<Coin> {
+    pub fn accept(&mut self, stage: &'static str, transaction: Transaction) -> Vec<Coin> {
+        self.accept_measured(stage, transaction).0
+    }
+
+    pub fn accept_measured(&mut self, stage: &'static str, mut transaction: Transaction) -> (Vec<Coin>, TxMeasurement) {
         let params = &MAINNET_PARAMS;
         assert_eq!(transaction.version, TX_VERSION_TOCCATA);
         assert_eq!(transaction.subnetwork_id, SUBNETWORK_ID_NATIVE);
@@ -89,7 +109,6 @@ impl Ledger {
         assert_eq!(transaction.lock_time, 0);
         assert!(!transaction.inputs.is_empty() && transaction.inputs.len() <= params.max_tx_inputs);
         assert!(!transaction.outputs.is_empty() && transaction.outputs.len() <= params.max_tx_outputs);
-        assert_eq!(transaction.inputs.len(), if stage == "join" { 4 } else { 1 });
 
         let mut spent = HashSet::new();
         let entries = transaction
@@ -106,7 +125,7 @@ impl Ledger {
             .collect::<Vec<_>>();
         assert!(transaction.outputs.iter().all(|output| {
             (SOMPI_PER_KASPA..=MAX_SOMPI).contains(&output.value)
-                && output.script_public_key.version() <= MAX_SCRIPT_PUBLIC_KEY_VERSION
+                && output.script_public_key.version() == ScriptClass::ScriptHash.version()
                 && output.script_public_key.script().len() <= params.max_script_public_key_len
                 && ScriptClass::from_script(&output.script_public_key) == ScriptClass::ScriptHash
         }));
@@ -134,7 +153,7 @@ impl Ledger {
         let sig_cache = Cache::new(100);
         let sighashes = SigHashReusedValuesUnsync::new();
         let covenants = CovenantsContext::from_tx(&populated).expect("covenant bindings validate");
-        let mut script_units = 0;
+        let mut input_units = Vec::with_capacity(transaction.inputs.len());
         for (index, (input, entry)) in populated.populated_inputs().enumerate() {
             assert!(input.compute_commit.compute_budget().is_some());
             let mut vm = TxScriptEngine::from_transaction_input_with_script_units_limit(
@@ -147,7 +166,7 @@ impl Ledger {
                 input.compute_commit.allowed_script_units(),
             );
             vm.execute().unwrap_or_else(|err| panic!("ledger rejected {stage} input {index}: {err}"));
-            script_units += vm.used_script_units().0;
+            input_units.push(vm.used_script_units().0);
         }
         transaction.set_storage_mass(storage);
         transaction.finalize();
@@ -157,21 +176,30 @@ impl Ledger {
         let bytes = transaction_estimated_serialized_size(&transaction);
         metrics.bytes = metrics.bytes.max(bytes);
         metrics.total_bytes += bytes;
-        let signature_bytes = transaction.inputs.iter().map(|input| input.signature_script.len()).sum();
-        metrics.signature_bytes = metrics.signature_bytes.max(signature_bytes);
         metrics.compute = metrics.compute.max(non_contextual.compute_mass);
         metrics.total_compute += non_contextual.compute_mass;
         metrics.transient = metrics.transient.max(non_contextual.transient_mass);
         metrics.total_transient += non_contextual.transient_mass;
         metrics.storage = metrics.storage.max(storage);
+        let script_units = input_units.iter().sum();
         metrics.script_units = metrics.script_units.max(script_units);
         metrics.total_script_units += script_units;
         metrics.fees += fee;
 
+        let measurement = TxMeasurement {
+            payload_bytes: transaction.payload.len(),
+            estimated_bytes: bytes,
+            sigscript_bytes: transaction.inputs.iter().map(|input| input.signature_script.len()).collect(),
+            compute_mass: non_contextual.compute_mass,
+            transient_mass: non_contextual.transient_mass,
+            storage_mass: storage,
+            input_units,
+        };
+
         for outpoint in spent {
             self.unspent.remove(&outpoint);
         }
-        transaction
+        let coins = transaction
             .outputs
             .iter()
             .enumerate()
@@ -187,19 +215,17 @@ impl Ledger {
                 assert!(self.unspent.insert(outpoint, entry.clone()).is_none());
                 Coin { outpoint, entry }
             })
-            .collect()
+            .collect();
+        (coins, measurement)
     }
 
     pub fn report(&self) {
-        println!(
-            "stage           count  max bytes  max sigscript  max compute  max transient  max storage  max transaction units  total sompi fees"
-        );
+        println!("stage           count  max bytes  max compute  max transient  max storage  max transaction units  total sompi fees");
         for (stage, metrics) in &self.stages {
             println!(
-                "{stage:15} {:>5} {:>10} {:>14} {:>12} {:>14} {:>12} {:>22} {:>17}",
+                "{stage:15} {:>5} {:>10} {:>12} {:>14} {:>12} {:>20} {:>17}",
                 metrics.transactions,
                 metrics.bytes,
-                metrics.signature_bytes,
                 metrics.compute,
                 metrics.transient,
                 metrics.storage,

@@ -1,65 +1,66 @@
-# Straight-line STWO verifier in Argent
+# Batched staged Stwo verifier
 
-Run the 70-query Cairo recursion fixture through the Argent actors and patched
-Kaspa VM.
+Run the 70-query Cairo recursion fixture through the Argent covenants and the
+patched Kaspa VM.
 
 ```sh
 cargo test --locked --test stwo_staged -- --nocapture
 ```
 
-[argentc](../../README.md#quick-start) compiles [verifier.ag](verifier.ag) and
-its setup and query modules once for the entire run. The checked-in Argent
-modules spell out every verifier step. The profile generators expand the
-fixed schedules when writing source, and the emitted scripts use ordinary
-branches and the BLAKE2s and QM31 opcodes.
+The setup companion verifies the proof prefix, binds the public statement, and
+derives the 2,240-byte query context. `Setup.fork` commits its digest and the
+query verifier script keys into three independent Query covenants. Each
+`Query.advance` authenticates the exact next slot and the companion for the
+selected width. The companion validates every consecutive record in the batch.
 
-- `Setup.fork` spends one input. It pins the preprocessed root and output
-  digest, verifies the setup payload, and commits the derived query context
-  into newly spawned `Query` actors for `[0, 24)`, `[24, 47)`, and `[47, 70)`.
-- Each `Query.advance` spends one branch input. It checks the next slot and
-  context hash, verifies the query opening and fold, and advances that branch.
-- `Join.accept` checks the three exact forked covenant IDs, their completed
-  ranges, and their shared coordinator and context. It creates the `Accepted`
-  receipt on the coordinator's original covenant ID. A receipt consumer
-  authenticates this ID from the funding transaction.
+The payload contains the 4-byte little-endian first slot, the shared context,
+and one 12,156-byte record per query. Each additional record avoids repeating
+2,244 bytes of context and slot data. The companions are generated as
+straight-line scripts for a fixed batch width and have separate script keys.
 
-The integration test also rejects malformed public LogUp, composition, DEEP
-and FRI inputs, altered authentication paths, skipped and replayed slots,
-premature joins, lookalike branches, and forged receipts.
+The branch ranges are `[0, 24)`, `[24, 47)`, and `[47, 70)`. The staged run uses
+`8 + 8 + 8`, `8 + 8 + 7`, and `8 + 8 + 7`. The width-seven companion handles
+the tails without padding the witness or letting either branch skip a slot.
+Every branch advances in three transactions. `Join.accept` requires all three
+completed forked covenants and publishes the statement and context in an
+`Accepted` receipt on the session covenant ID.
 
-## Measurement scope
+## Batch limits
 
-The harness starts with one seeded funding UTXO and follows the resulting
-outpoints in an in-process ledger. It validates the scripts against the
-committed input budgets and checks mainnet-parameter mass limits and relay-fee
-policy. The 0.5 KAS test fee per transaction is a fixed harness choice.
+The standalone sweep executes genuine query batches in a P2SH transaction.
+The full transaction sweep adds the funded Query actor input and the outputs
+that continue the actor and companion. Masses are measured with the patched
+workspace's `MAINNET_PARAMS`. The transient cap of 1,000,000 corresponds to
+250,000 estimated serialized bytes. The compute and storage caps are 500,000
+each, and the signature-script limit is 250,000 bytes per input.
 
-The companion-script baseline is Argent commit `7e338cb`. Both runs use the
-same proof fixture, branch ranges, patched VM, and fee choice. The baseline
-places its 34,099-byte setup kernel and 15,096-byte query kernel in second P2SH
-inputs. The two-input VM unit counts include both actors and kernels. The direct
-variant executes both verifiers inside the actor scripts. Node relay and
-inclusion require network funding and a node with the same draft opcodes.
+| Queries | Payload bytes | Verifier redeem bytes | Standalone transient mass | Full transaction bytes | Full transient mass | Result |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 7 | 87,336 | 112,259 | 799,204 | 200,527 | 802,108 | Accepted |
+| 8 | 99,492 | 128,904 | 914,408 | 229,328 | 917,312 | Accepted |
+| 9 | 111,648 | 145,549 | 1,029,612 | 258,129 | 1,032,516 | Transient mass exceeded |
+| 10 | 123,804 | 162,194 | 1,144,816 | 286,930 | 1,147,720 | Transient mass exceeded |
 
-| Stage | Path | Max estimated bytes | Max signature bytes | Max compute | Max transient | Max storage | Max VM units |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fund | Companion | 502 | 2 | 2,722 | 2,008 | 45,503 | 35 |
-| Fund | Direct | 290 | 2 | 1,030 | 1,160 | 5,487 | 35 |
-| Setup and fork | Companion | 46,516 | 36,886 | 52,196 | 186,064 | 24,560 | 423,798 |
-| Setup and fork | Direct | 92,235 | 82,659 | 105,415 | 368,940 | 25,360 | 1,176,663 |
-| Query | Companion | 30,179 | 15,437 | 32,419 | 120,716 | 7,767 | 169,112 |
-| Query | Direct | 42,601 | 27,966 | 46,771 | 170,404 | 295 | 384,835 |
-| Join | Companion | 3,195 | 2,798 | 3,665 | 12,780 | 0 | 15,484 |
-| Join | Direct | 85,930 | 85,533 | 93,700 | 343,720 | 0 | 761,394 |
+The full transaction adds 726 estimated bytes, including a 585-byte actor
+signature script. Both inputs pass VM execution before the builder rejects
+widths nine and ten for exceeding transient mass. The width-eight transaction
+uses 242,968 compute mass and 7,767 storage mass, with 20,672 estimated bytes
+remaining before the transient cap.
 
-Each run completes 73 protocol transactions, including funding, and pays 36.5
-KAS in the harness. The direct Setup and Query redeem scripts are 53,448 and
-27,958 bytes. The corresponding actor scripts in the companion run are 1,091
-and 330 bytes, alongside their separate verifier kernels.
+Across nine batches the shared context and first-slot encoding save 136,884
+payload bytes compared with 70 individual payloads. The seven width-eight
+and two width-seven verifier signature scripts total 1,126,891 bytes, an
+increase of 69,961 bytes over 70 single-query verifier signature scripts.
+The unrolled kernels use wider serialized offsets in later records.
 
-| Protocol total | Companion | Direct |
-| --- | ---: | ---: |
-| Estimated serialized bytes | 2,162,743 | 3,160,525 |
-| Compute mass | 2,327,913 | 3,474,115 |
-| Transient mass | 8,650,972 | 12,642,100 |
-| VM script units | 12,254,015 | 28,845,200 |
+| Honest proof run | Query transactions | Total transactions | Total estimated bytes | Total compute mass | Total transient mass | Fixed test fees |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single-query baseline (`7e338cb`) | 70 | 73 | 2,162,743 | 2,327,913 | 8,650,972 | 36.5 KAS |
+| Batched companions | 9 | 12 | 2,058,919 | 2,188,059 | 8,235,676 | 6 KAS |
+
+The local ledger follows funded outpoints and checks value conservation,
+spent and recreated companions, committed VM budgets, consensus mass limits,
+P2SH signature-op policy, and the default relay fee floor. It uses the draft
+opcodes and a synthetic funding UTXO. The receipt is for this fixture's public
+statement. Application-specific receipt consumption and network relay are
+outside the fixture run.

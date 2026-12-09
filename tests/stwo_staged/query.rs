@@ -1,4 +1,4 @@
-//! One Stwo query for the 70-query Cairo recursion profile from Rusty Kaspa PR #1195.
+//! Stwo query batches for the 70-query Cairo recursion profile from Rusty Kaspa PR #1195.
 
 use super::emitter::{G, P, Pt, ZERO, e4, ept, eq_};
 use kaspa_txscript::opcodes::codes::*;
@@ -27,7 +27,10 @@ const QUOTIENT_CHALLENGE: usize = FINAL_VALUE + QM31_LEN;
 const GROUPS: usize = QUOTIENT_CHALLENGE + QM31_LEN;
 const CHANNEL_SEED: usize = GROUPS + GROUP_COUNT * 5 * QM31_LEN;
 const RECORD_START: usize = CHANNEL_SEED + HASH_LEN;
-const PAYLOAD_LEN: usize = RECORD_START + RECORD_LEN;
+
+pub(super) fn payload_len(width: usize) -> usize {
+    RECORD_START + RECORD_LEN * width
+}
 
 pub(super) fn leaf_order(tree: usize) -> Vec<usize> {
     let columns = match tree {
@@ -140,18 +143,20 @@ fn merkle_path(g: &mut G, start: usize, depth: usize) {
     g.op(OpNip, 2, Some(HASH_LEN));
 }
 
-fn draw_query(g: &mut G) {
+fn read_first_slot(g: &mut G, width: usize) {
     g.read(0, SLOT_LEN);
     g.data(&[0]);
     g.cat();
     g.op(OpBin2Num, 1, Some(0));
-    g.name("slot");
-    g.pick("slot");
+    g.name("first_slot");
+    g.pick("first_slot");
     g.num(0);
-    g.num(QUERY_COUNT as i64);
+    g.num((QUERY_COUNT - width + 1) as i64);
     g.op(OpWithin, 3, Some(0));
     g.op(OpVerify, 1, None);
+}
 
+fn draw_query(g: &mut G) {
     // The channel emits eight LE u32 positions from each BLAKE2s draw.
     g.read(CHANNEL_SEED, HASH_LEN);
     g.pick("slot");
@@ -188,22 +193,22 @@ fn draw_query(g: &mut G) {
     g.iff(|g| conjugate(g, "point"));
 }
 
-fn trace_openings(g: &mut G, layout: &RecordLayout) {
+fn trace_openings(g: &mut G, layout: &RecordLayout, record: usize) {
     for (tree, count) in COLUMN_COUNTS.into_iter().enumerate() {
-        g.read(RECORD_START + layout.leaves[tree], 4 * count);
+        g.read(record + layout.leaves[tree], 4 * count);
         g.blake();
         g.pick("query");
-        merkle_path(g, RECORD_START + layout.trace_paths[tree], LOG_EVAL_SIZE as usize);
+        merkle_path(g, record + layout.trace_paths[tree], LOG_EVAL_SIZE as usize);
         g.read(TRACE_ROOTS + HASH_LEN * tree, HASH_LEN);
         g.check("trace Merkle root");
     }
 }
 
-fn deep_quotient(g: &mut G, layout: &RecordLayout) {
+fn deep_quotient(g: &mut G, layout: &RecordLayout, record: usize) {
     let sample_positions: [_; 4] = std::array::from_fn(|tree| {
         let mut positions = vec![0; COLUMN_COUNTS[tree]];
         for (offset, column) in leaf_order(tree).into_iter().enumerate() {
-            positions[column] = RECORD_START + layout.leaves[tree] + 4 * offset;
+            positions[column] = record + layout.leaves[tree] + 4 * offset;
         }
         positions
     });
@@ -307,7 +312,7 @@ fn deep_quotient(g: &mut G, layout: &RecordLayout) {
     g.drop_slot("y");
 }
 
-fn fri(g: &mut G, layout: &RecordLayout) {
+fn fri(g: &mut G, layout: &RecordLayout, record: usize) {
     for layer in 0..LAYER_COUNT {
         g.take("point");
         if layer > 1 {
@@ -328,7 +333,7 @@ fn fri(g: &mut G, layout: &RecordLayout) {
             });
         }
 
-        let witness = RECORD_START + layout.fri_values[layer];
+        let witness = record + layout.fri_values[layer];
         g.bit("query", layer as u32);
         g.num(QM31_LEN as i64);
         g.op(OpMul, 2, Some(0));
@@ -351,7 +356,7 @@ fn fri(g: &mut G, layout: &RecordLayout) {
         g.pick("query");
         g.num(1 << (layer + 1));
         g.op(OpDiv, 2, Some(0));
-        merkle_path(g, RECORD_START + layout.fri_paths[layer], LOG_EVAL_SIZE as usize - layer - 1);
+        merkle_path(g, record + layout.fri_paths[layer], LOG_EVAL_SIZE as usize - layer - 1);
         g.read(FRI_ROOTS + HASH_LEN * layer, HASH_LEN);
         g.check(&format!("FRI layer {layer} Merkle root"));
 
@@ -378,30 +383,53 @@ fn fri(g: &mut G, layout: &RecordLayout) {
     g.drop_slot("query");
 }
 
-fn assemble(debug: bool) -> G {
+fn assemble(width: usize, debug: bool) -> G {
+    assert!((1..=QUERY_COUNT).contains(&width), "query batch width must fit the profile");
     assert_eq!(RECORD_START - SLOT_LEN, CONTEXT_LEN);
     let layout = record_layout();
     let mut g = G::new(debug, &[]);
     g.op(OpTxPayloadLen, 0, Some(0));
-    g.num(PAYLOAD_LEN as i64);
+    g.num(payload_len(width) as i64);
     g.check_num("query payload length");
-    draw_query(&mut g);
-    trace_openings(&mut g, &layout);
-    deep_quotient(&mut g, &layout);
-    fri(&mut g, &layout);
+    read_first_slot(&mut g, width);
+    // Emit a separate straight-line verifier for each record in the batch.
+    for index in 0..width {
+        if index + 1 == width {
+            g.take("first_slot");
+        } else {
+            g.pick("first_slot");
+        }
+        if index != 0 {
+            g.num(index as i64);
+            g.op(OpAdd, 2, Some(0));
+        }
+        g.name("slot");
+
+        let record = RECORD_START + RECORD_LEN * index;
+        draw_query(&mut g);
+        trace_openings(&mut g, &layout, record);
+        deep_quotient(&mut g, &layout, record);
+        fri(&mut g, &layout, record);
+    }
     assert!(g.st.is_empty(), "unexpected retained stack values: {:?}", g.st);
     g.num(1);
     g
 }
 
 pub(super) fn build() -> Vec<u8> {
-    assemble(false).s
+    build_batch(1)
+}
+
+/// The width is part of the redeem script. Its payload is the initial LE32
+/// ordinal, the shared context, and exactly `width` consecutive openings.
+pub(super) fn build_batch(width: usize) -> Vec<u8> {
+    assemble(width, false).s
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::emitter::FAIL_BASE;
-    use super::super::fixture::load_fixture;
+    use super::super::fixture::{Fixture, load_fixture};
     use super::*;
     use kaspa_consensus_core::{
         config::params::MAINNET_PARAMS,
@@ -409,9 +437,14 @@ mod tests {
         hashing::sighash::SigHashReusedValuesUnsync,
         mass::{ComputeBudget, MassCalculator, SCRIPT_UNITS_PER_COMPUTE_BUDGET_UNIT, ScriptUnits},
         subnets::SUBNETWORK_ID_NATIVE,
-        tx::{ComputeCommit, MutableTransaction, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry},
+        tx::{
+            ComputeCommit, MutableTransaction, PopulatedTransaction, Transaction, TransactionInput, TransactionOutpoint,
+            TransactionOutput, UtxoEntry,
+        },
     };
-    use kaspa_txscript::{EngineCtx, TxScriptEngine, caches::Cache, pay_to_script_hash_script, script_builder::ScriptBuilder};
+    use kaspa_txscript::{
+        EngineCtx, TxScriptEngine, caches::Cache, parse_script, pay_to_script_hash_script, script_builder::ScriptBuilder,
+    };
     use kaspa_txscript_errors::TxScriptError;
 
     fn execute(redeem: &[u8], payload: &[u8]) -> (Result<(), TxScriptError>, u64, MutableTransaction<Transaction>) {
@@ -448,6 +481,82 @@ mod tests {
         (result, units, populated)
     }
 
+    fn batch_payload(fixture: &Fixture, first: usize, width: usize) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(payload_len(width));
+        payload.extend((first as u32).to_le_bytes());
+        payload.extend(&fixture.context);
+        for record in &fixture.queries[first..first + width] {
+            payload.extend(record);
+        }
+        assert_eq!(payload.len(), payload_len(width));
+        payload
+    }
+
+    #[test]
+    fn measures_real_query_batches_in_the_transaction_vm() {
+        let fixture = load_fixture();
+        let limits = MAINNET_PARAMS.block_mass_limits;
+        let calculator = MassCalculator::new_with_consensus_params(&MAINNET_PARAMS);
+        for width in [1, 7, 8, 9, 10] {
+            let redeem = build_batch(width);
+            for opcode in parse_script::<PopulatedTransaction<'_>, SigHashReusedValuesUnsync>(&redeem) {
+                assert!(!(0xdf..=0xe1).contains(&opcode.unwrap().value()));
+            }
+            let mut max_units = 0;
+            let mut max_compute = 0;
+            let mut max_transient = 0;
+            let mut signature_bytes = 0;
+            // Include a draw-block boundary, an unaligned start, and the latest valid start.
+            for first in [0, 7, QUERY_COUNT - width] {
+                let payload = batch_payload(&fixture, first, width);
+                let (result, units, tx) = execute(&redeem, &payload);
+                assert_eq!(result, Ok(()), "valid batch width {width} from slot {first}");
+                let mass = calculator.calc_non_contextual_masses(&tx.tx);
+                max_units = max_units.max(units);
+                max_compute = max_compute.max(mass.compute_mass);
+                max_transient = max_transient.max(mass.transient_mass);
+                signature_bytes = tx.tx.inputs[0].signature_script.len();
+            }
+            assert!(signature_bytes <= MAINNET_PARAMS.max_signature_script_len);
+            assert!(max_compute <= limits.compute);
+            let payload_bytes = payload_len(width);
+            let redeem_bytes = redeem.len();
+            println!(
+                "standalone width {width}: redeem {redeem_bytes} B, signature {signature_bytes} B, payload {payload_bytes} B, max units {max_units}, compute {max_compute}, transient {max_transient} (limit {})",
+                limits.transient
+            );
+        }
+    }
+
+    #[test]
+    fn batch_rejects_bad_middle_and_last_records_and_invalid_ranges() {
+        let fixture = load_fixture();
+        let width = 8;
+        let redeem = build_batch(width);
+        let layout = record_layout();
+        let payload = batch_payload(&fixture, 7, width);
+        let (valid, valid_units, _) = execute(&redeem, &payload);
+        assert_eq!(valid, Ok(()));
+
+        for (index, field) in [(width / 2, layout.trace_paths[2]), (width - 1, layout.fri_paths[0])] {
+            let mut altered = payload.clone();
+            altered[RECORD_START + RECORD_LEN * index + field] ^= 1;
+            assert!(execute(&redeem, &altered).0.is_err(), "altered record {index} passed");
+        }
+
+        let shorter = batch_payload(&fixture, 7, width - 1);
+        let (short_result, short_units, _) = execute(&redeem, &shorter);
+        assert!(short_result.is_err(), "the pinned width accepted a shorter batch");
+        let longer = batch_payload(&fixture, 7, width + 1);
+        assert!(execute(&redeem, &longer).0.is_err(), "the pinned width accepted a longer batch");
+        let mut beyond_end = batch_payload(&fixture, QUERY_COUNT - width, width);
+        let first = (QUERY_COUNT - width + 1) as u32;
+        beyond_end[..SLOT_LEN].copy_from_slice(&first.to_le_bytes());
+        let (result, units, _) = execute(&redeem, &beyond_end);
+        assert!(result.is_err(), "batch extended beyond the final ordinal");
+        assert!(units < valid_units && short_units < valid_units, "invalid headers should fail early");
+    }
+
     #[test]
     fn checks_every_query_slot_in_the_transaction_vm() {
         let fixture = load_fixture();
@@ -461,13 +570,13 @@ mod tests {
             payload.extend_from_slice(record);
             let (result, units, tx) = execute(&redeem, &payload);
             if let Err(err) = result {
-                let debug = assemble(true);
+                let debug = assemble(1, true);
                 let debug_result = execute(&debug.s, &payload).0;
-                if let Err(TxScriptError::OutOfBoundsSubstring(start, _, _)) = debug_result {
-                    if start as i64 >= FAIL_BASE {
-                        let check = &debug.checks[((start as i64 - FAIL_BASE) / 2) as usize];
-                        panic!("valid query slot {slot} failed {check}: {err}");
-                    }
+                if let Err(TxScriptError::OutOfBoundsSubstring(start, _, _)) = debug_result
+                    && start as i64 >= FAIL_BASE
+                {
+                    let check = &debug.checks[((start as i64 - FAIL_BASE) / 2) as usize];
+                    panic!("valid query slot {slot} failed {check}: {err}");
                 }
                 panic!("valid query slot {slot}: {err}; diagnostic: {debug_result:?}");
             }
