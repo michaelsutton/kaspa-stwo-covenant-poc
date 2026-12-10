@@ -18,9 +18,9 @@ config:
 flowchart LR
     F[Fund] --> S["Setup & fork"]
     subgraph Q["18 parallel txs,<br/>3/4 queries each"]
-        Q1["Tx query 1"]
+        Q1["Verify query batch 1"]
         QN["…"]
-        Q18["Tx query 18"]
+        Q18["Verify query batch 18"]
     end
     S --> Q1 --> J[Join]
     S --> QN --> J
