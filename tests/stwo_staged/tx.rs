@@ -22,21 +22,22 @@ pub(super) const JOIN_VALUE: u64 = 2 * SOMPI_PER_KASPA;
 
 pub(super) struct Companion {
     pub spk: ScriptPublicKey,
+    redeem_script_hash: [u8; 32],
     signature_script: Vec<u8>,
 }
 
 impl Companion {
     pub fn new(redeem_script: Vec<u8>) -> Self {
         let spk = pay_to_script_hash_script(&redeem_script);
+        // Kaspa P2SH uses unkeyed BLAKE2b with a 32-byte output.
+        let digest = blake2b_simd::Params::new().hash_length(32).hash(&redeem_script);
+        let redeem_script_hash = digest.as_bytes().try_into().expect("BLAKE2b-256 digest fits");
         let signature_script = pay_to_script_hash_signature_script(redeem_script, Vec::new()).expect("companion redeem script fits");
-        Self { spk, signature_script }
+        Self { spk, redeem_script_hash, signature_script }
     }
 
-    pub fn commitment(&self) -> [u8; 37] {
-        let mut bytes = [0; 37];
-        bytes[..2].copy_from_slice(&self.spk.version().to_be_bytes());
-        bytes[2..].copy_from_slice(self.spk.script());
-        bytes
+    pub fn redeem_script_hash(&self) -> [u8; 32] {
+        self.redeem_script_hash
     }
 
     pub fn spend<'a>(&self, context: TxContext<'a>, output: &Coin) -> TxContext<'a> {

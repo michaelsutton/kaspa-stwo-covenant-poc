@@ -5,20 +5,20 @@ const int QUERY_RECORD_BYTES = 12156;
 state SetupState {
     byte[32] preprocessed_root;
     byte[32] output_digest;
-    byte[37] setup_verifier;
-    byte[37] query7_verifier;
-    byte[37] query8_verifier;
+    byte[32] setup_verifier_hash;
+    byte[32] query7_verifier_hash;
+    byte[32] query8_verifier_hash;
     int alternate_batch_size;
-    byte[37] alternate_verifier;
+    byte[32] alternate_verifier_hash;
 }
 
 state QueryState {
     cov_id coordinator;
     byte[32] transcript;
-    byte[37] query7_verifier;
-    byte[37] query8_verifier;
+    byte[32] query7_verifier_hash;
+    byte[32] query8_verifier_hash;
     int alternate_batch_size;
-    byte[37] alternate_verifier;
+    byte[32] alternate_verifier_hash;
     int cursor;
     int end;
 }
@@ -70,8 +70,7 @@ actor Setup owns SetupState {
     spawns q14 by id14 { outputs { b0: Query, } }
     emits next: Join {
         require(this.activeInputIndex == 0 && tx.inputs.length == 2);
-        require(OpTxInputSpkLen(1) == 37);
-        require(OpTxInputSpkSubstr(1, 0, 37) == byte[](setup_verifier));
+        require(tx.inputs[1].scriptPubKey == byte[](new ScriptPubKeyP2SH(setup_verifier_hash)));
         require(OpTxPayloadLen() == 9080);
         require(OpTxPayloadSubstr(6808, 6840) == byte[](preprocessed_root));
         require(OpTxPayloadSubstr(9048, 9080) == byte[](output_digest));
@@ -81,10 +80,10 @@ actor Setup owns SetupState {
         QueryState state0 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 0,
             end: 5,
         };
@@ -93,10 +92,10 @@ actor Setup owns SetupState {
         QueryState state1 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 5,
             end: 10,
         };
@@ -105,10 +104,10 @@ actor Setup owns SetupState {
         QueryState state2 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 10,
             end: 15,
         };
@@ -117,10 +116,10 @@ actor Setup owns SetupState {
         QueryState state3 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 15,
             end: 20,
         };
@@ -129,10 +128,10 @@ actor Setup owns SetupState {
         QueryState state4 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 20,
             end: 25,
         };
@@ -141,10 +140,10 @@ actor Setup owns SetupState {
         QueryState state5 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 25,
             end: 30,
         };
@@ -153,10 +152,10 @@ actor Setup owns SetupState {
         QueryState state6 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 30,
             end: 35,
         };
@@ -165,10 +164,10 @@ actor Setup owns SetupState {
         QueryState state7 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 35,
             end: 40,
         };
@@ -177,10 +176,10 @@ actor Setup owns SetupState {
         QueryState state8 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 40,
             end: 45,
         };
@@ -189,10 +188,10 @@ actor Setup owns SetupState {
         QueryState state9 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 45,
             end: 50,
         };
@@ -201,10 +200,10 @@ actor Setup owns SetupState {
         QueryState state10 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 50,
             end: 54,
         };
@@ -213,10 +212,10 @@ actor Setup owns SetupState {
         QueryState state11 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 54,
             end: 58,
         };
@@ -225,10 +224,10 @@ actor Setup owns SetupState {
         QueryState state12 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 58,
             end: 62,
         };
@@ -237,10 +236,10 @@ actor Setup owns SetupState {
         QueryState state13 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 62,
             end: 66,
         };
@@ -249,10 +248,10 @@ actor Setup owns SetupState {
         QueryState state14 = {
             coordinator: self.cov_id,
             transcript: transcript_hash,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: 66,
             end: 70,
         };
@@ -288,15 +287,14 @@ actor Query owns QueryState {
         require(this.activeInputIndex == 0 && tx.inputs.length == 2);
         bool alternate_enabled = alternate_batch_size == 9 || alternate_batch_size == 10;
         require(batch_size == 4 || batch_size == 5 || (alternate_enabled && batch_size == alternate_batch_size));
-        byte[37] verifier = query7_verifier;
+        byte[32] verifier_hash = query7_verifier_hash;
         if (batch_size == 5) {
-            verifier = query8_verifier;
+            verifier_hash = query8_verifier_hash;
         }
         if (alternate_enabled && batch_size == alternate_batch_size) {
-            verifier = alternate_verifier;
+            verifier_hash = alternate_verifier_hash;
         }
-        require(OpTxInputSpkLen(1) == 37);
-        require(OpTxInputSpkSubstr(1, 0, 37) == byte[](verifier));
+        require(tx.inputs[1].scriptPubKey == byte[](new ScriptPubKeyP2SH(verifier_hash)));
         require(OpTxPayloadLen() == QUERY_HEADER_BYTES + batch_size * QUERY_RECORD_BYTES);
         require(cursor + batch_size <= end);
         int remaining = end - cursor - batch_size;
@@ -311,10 +309,10 @@ actor Query owns QueryState {
         QueryState advanced = {
             coordinator: coordinator,
             transcript: transcript,
-            query7_verifier: query7_verifier,
-            query8_verifier: query8_verifier,
+            query7_verifier_hash: query7_verifier_hash,
+            query8_verifier_hash: query8_verifier_hash,
             alternate_batch_size: alternate_batch_size,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
             cursor: cursor + batch_size,
             end: end,
         };
