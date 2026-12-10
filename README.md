@@ -41,14 +41,16 @@ branch, and join give a longest dependency path of six transactions.
 After the fork is in their past, independent spends can be included in
 different parallel Kaspa DAG blocks, subject to block mass and other
 inclusion rules. Two measured width-eight spends have a combined transient
-mass of 1,834,624, above the 1,000,000 limit of a single block. The harness
+mass of 1,834,544, above the 1,000,000 limit of a single block. The harness
 measures transactions locally.
 
-A wider, untested fork could use one actor per batch and verify seven
-width-eight and two width-seven batches in one dependency round. One actor
-per query would expose up to 70 independent verification tasks. Larger
-forks would need to account for funding, storage, and join mass, potentially
-using a join tree.
+The nine-lane experiment verifies seven width-eight and two width-seven
+batches in one query round.
+[Flat fan-out measurements](https://github.com/michaelsutton/kaspa-stwo-covenant-poc/tree/experiments/flat-fanout#flat-fan-out-experiment)
+
+A hypothetical one-actor-per-query layout would expose 70 independent
+verification tasks. Larger forks would need to account for funding, storage,
+and join mass, potentially using a join tree.
 
 ## Quick start
 
@@ -78,7 +80,8 @@ the same Rusty Kaspa revision. [Cargo manifest](Cargo.toml), [Cargo.lock](Cargo.
 
 | Checkout | Setup and query verification | Query transactions |
 | --- | --- | ---: |
-| `main` or `batched` | Straight-line P2SH companions, seven or eight queries per spend | 9 |
+| `main` | P2SH companions with redeem-script hashes in actor state, seven or eight queries per spend | 9 |
+| `batched` | P2SH companions with full script public keys in actor state, seven or eight queries per spend | 9 |
 | `single-query` | Straight-line P2SH companions, one query per spend | 70 |
 | `direct-argent` | Fully unrolled Argent functions in the actor input, one query per spend | 70 |
 
@@ -96,9 +99,8 @@ git switch main
 Setup binds the preprocessed root and public output digest, checks
 Fiat–Shamir, proof of work, LogUp, and composition, then derives and
 authenticates the 2,240-byte query context. `Setup.fork` gives each query
-branch a distinct covenant ID and commits the context digest and verifier
-script keys. In the companion variants, the actor matches the complete P2SH
-script key of its companion. Both inputs read the same transaction payload.
+branch a distinct covenant ID and commits the context digest and the query
+verifier redeem-script hashes.
 
 Each query batch authenticates consecutive records against the context,
 including trace openings, the DEEP quotient, and FRI folding. The exact
@@ -122,7 +124,7 @@ config:
     padding: 10
 ---
 flowchart LR
-    K[Companion SPK] -->|Pinned| A[Argent actor]
+    K[Verifier hash] -->|P2SH key| A[Argent actor]
     P[Shared payload] --> A
     P --> V[P2SH verifier]
     A --> B[Both valid]
@@ -130,13 +132,14 @@ flowchart LR
     B --> N[Next output]
 ```
 
-The second input reveals a straight-line verifier redeem script. Setup
-pins its complete spent script public key and checks the
-public statement. Each Query actor pins the complete spent script public
-key for its batch width and checks the context, cursor, and successor
-state. The actor and companion read the same transaction payload and both
-must succeed for the spend to be valid. Each branch has its own companions,
-so the extra inputs create no shared spend between branches.
+The second input reveals a straight-line verifier redeem script. Setup pins
+its 32-byte BLAKE2b-256 hash in actor state and checks the public statement.
+Each Query actor selects the pinned hash for its batch width and checks the
+context, cursor, and successor state. Argent's `ScriptPubKeyP2SH` constructor
+rebuilds the canonical 37-byte versioned key from the selected hash. Each actor
+compares the complete key with `tx.inputs[1].scriptPubKey`.
+The actor and companion read the same transaction payload and both must
+succeed. Each branch spends its own companions.
 
 The draft consensus extension supplies BLAKE2s and QM31 primitives. The
 proof verifier itself runs at the covenant-script layer. The second input
@@ -171,14 +174,15 @@ pays a fixed 0.5 KAS fee per successful transaction. Results are local
 measurements with the pinned VM and its mainnet parameter set.
 
 The integration tests cover modified proof openings and contexts, missed and
-replayed slots, incomplete branches, substituted verifier scripts, and
-forged lineage or receipts.
+replayed slots, incomplete branches, substituted verifier scripts for standard
+and alternate batch widths, and forged lineage or receipts.
 
 | Proof run | Transactions | Estimated bytes | Compute mass | Transient mass | Fixed test fees |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Single-query companions | 73 | 2,162,743 | 2,327,913 | 8,650,972 | 36.5 KAS |
-| Direct Argent | 73 | 3,160,525 | 3,474,115 | 12,642,100 | 36.5 KAS |
-| Batched companions | 12 | 2,058,919 | 2,188,059 | 8,235,676 | 6 KAS |
+| Single-query companions (`single-query` tag) | 73 | 2,162,743 | 2,327,913 | 8,650,972 | 36.5 KAS |
+| Direct Argent (`direct-argent` tag) | 73 | 3,160,525 | 3,474,115 | 12,642,100 | 36.5 KAS |
+| Batched companions (`batched` tag) | 12 | 2,058,919 | 2,188,059 | 8,235,676 | 6 KAS |
+| Batched companions with redeem-script hashes (`main`) | 12 | 2,058,789 | 2,187,929 | 8,235,156 | 6 KAS |
 
 For the direct comparison, the single-query and direct Setup redeem scripts
 are 1,091 and 53,448 bytes. The Query redeem scripts are 330 and 27,958 bytes.
@@ -196,14 +200,14 @@ script bytes versus the 70 single-query transactions.
 
 | Queries per batch | Payload bytes | Verifier redeem bytes | Full transaction bytes | Full transient mass | Result |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 7 | 87,336 | 112,259 | 200,527 | 802,108 | Accepted |
-| 8 | 99,492 | 128,904 | 229,328 | 917,312 | Accepted |
-| 9 | 111,648 | 145,549 | 258,129 | 1,032,516 | Exceeds transient mass |
-| 10 | 123,804 | 162,194 | 286,930 | 1,147,720 | Exceeds transient mass |
+| 7 | 87,336 | 112,259 | 200,517 | 802,068 | Accepted |
+| 8 | 99,492 | 128,904 | 229,318 | 917,272 | Accepted |
+| 9 | 111,648 | 145,549 | 258,119 | 1,032,476 | Exceeds transient mass |
+| 10 | 123,804 | 162,194 | 286,920 | 1,147,680 | Exceeds transient mass |
 
 Both inputs execute successfully before the funded width-nine and
 width-ten candidates hit the transaction mass check. Width eight has
-20,672 estimated bytes of headroom. The standalone sweeps also fail the
+20,682 estimated bytes of headroom. The standalone sweeps also fail the
 transient check at widths nine and ten.
 
 ## Proposed single-input optimization

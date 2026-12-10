@@ -1793,6 +1793,7 @@ dependencies = [
  "argent",
  "argent-runtime",
  "blake2",
+ "blake2b_simd",
  "kaspa-consensus-core",
  "kaspa-txscript",
  "kaspa-txscript-errors",

@@ -9,9 +9,12 @@ cargo test --locked --test stwo_staged -- --nocapture
 
 The setup companion verifies the proof prefix, binds the public statement, and
 derives the 2,240-byte query context. `Setup.fork` commits its digest and the
-query verifier script keys into three independent Query covenants. Each
-`Query.advance` authenticates the exact next slot and the companion for the
-selected width. The companion validates every consecutive record in the batch.
+query verifier redeem-script hashes into three independent Query covenants.
+Setup and Query store 32-byte BLAKE2b-256 hashes and reconstruct canonical
+37-byte P2SH script public keys with Argent's `ScriptPubKeyP2SH` constructor.
+Each actor compares the complete key with `tx.inputs[1].scriptPubKey`.
+`Query.advance` selects the hash for its batch width and checks the exact next
+slot. The companion validates every consecutive record in the batch.
 
 The payload contains the 4-byte little-endian first slot, the shared context,
 and one 12,156-byte record per query. Each additional record avoids repeating
@@ -36,15 +39,15 @@ each, and the signature-script limit is 250,000 bytes per input.
 
 | Queries | Payload bytes | Verifier redeem bytes | Standalone transient mass | Full transaction bytes | Full transient mass | Result |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 7 | 87,336 | 112,259 | 799,204 | 200,527 | 802,108 | Accepted |
-| 8 | 99,492 | 128,904 | 914,408 | 229,328 | 917,312 | Accepted |
-| 9 | 111,648 | 145,549 | 1,029,612 | 258,129 | 1,032,516 | Transient mass exceeded |
-| 10 | 123,804 | 162,194 | 1,144,816 | 286,930 | 1,147,720 | Transient mass exceeded |
+| 7 | 87,336 | 112,259 | 799,204 | 200,517 | 802,068 | Accepted |
+| 8 | 99,492 | 128,904 | 914,408 | 229,318 | 917,272 | Accepted |
+| 9 | 111,648 | 145,549 | 1,029,612 | 258,119 | 1,032,476 | Transient mass exceeded |
+| 10 | 123,804 | 162,194 | 1,144,816 | 286,920 | 1,147,680 | Transient mass exceeded |
 
-The full transaction adds 726 estimated bytes, including a 585-byte actor
+The full transaction adds 716 estimated bytes, including a 575-byte actor
 signature script. Both inputs pass VM execution before the builder rejects
 widths nine and ten for exceeding transient mass. The width-eight transaction
-uses 242,968 compute mass and 7,767 storage mass, with 20,672 estimated bytes
+uses 242,958 compute mass and 7,767 storage mass, with 20,682 estimated bytes
 remaining before the transient cap.
 
 Across nine batches the shared context and first-slot encoding save 136,884
@@ -55,8 +58,9 @@ The unrolled kernels use wider serialized offsets in later records.
 
 | Honest proof run | Query transactions | Total transactions | Total estimated bytes | Total compute mass | Total transient mass | Fixed test fees |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Single-query baseline (`7e338cb`) | 70 | 73 | 2,162,743 | 2,327,913 | 8,650,972 | 36.5 KAS |
-| Batched companions | 9 | 12 | 2,058,919 | 2,188,059 | 8,235,676 | 6 KAS |
+| Single-query baseline (`single-query` tag) | 70 | 73 | 2,162,743 | 2,327,913 | 8,650,972 | 36.5 KAS |
+| Batched companions (`batched` tag) | 9 | 12 | 2,058,919 | 2,188,059 | 8,235,676 | 6 KAS |
+| Batched companions with redeem-script hashes (`main`) | 9 | 12 | 2,058,789 | 2,187,929 | 8,235,156 | 6 KAS |
 
 The local ledger follows funded outpoints and checks value conservation,
 spent and recreated companions, committed VM budgets, consensus mass limits,

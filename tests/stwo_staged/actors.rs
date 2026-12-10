@@ -41,32 +41,32 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
-    fn query_verifiers(&self) -> State {
-        let (alternate, alternate_verifier) = self
+    fn query_verifier_hashes(&self) -> State {
+        let (alternate, alternate_verifier_hash) = self
             .queries
             .iter()
             .find(|(width, _)| **width > FULL_WIDTH)
-            .map_or((0, [0; 37]), |(&width, kernel)| (width as i64, kernel.commitment()));
+            .map_or((0, [0; 32]), |(&width, kernel)| (width as i64, kernel.redeem_script_hash()));
         state! {
-            query7_verifier: self.queries[&TAIL_WIDTH].commitment(),
-            query8_verifier: self.queries[&FULL_WIDTH].commitment(),
+            query7_verifier_hash: self.queries[&TAIL_WIDTH].redeem_script_hash(),
+            query8_verifier_hash: self.queries[&FULL_WIDTH].redeem_script_hash(),
             alternate_batch_size: alternate,
-            alternate_verifier: alternate_verifier,
+            alternate_verifier_hash: alternate_verifier_hash,
         }
     }
 
     fn setup_state(&self) -> State {
-        let mut state = self.query_verifiers();
+        let mut state = self.query_verifier_hashes();
         state.extend(state! {
             preprocessed_root: self.fixture.root,
             output_digest: self.fixture.digest,
-            setup_verifier: self.setup.commitment(),
+            setup_verifier_hash: self.setup.redeem_script_hash(),
         });
         state
     }
 
     fn query_state(&self, coordinator: Hash, cursor: u32, end: u32) -> State {
-        let mut state = self.query_verifiers();
+        let mut state = self.query_verifier_hashes();
         state.extend(state! {
             coordinator: coordinator,
             transcript: self.transcript,
@@ -284,7 +284,15 @@ pub(super) fn measure_width(fixture: &Fixture, width: usize) -> Result<TxMeasure
     let (coordinator, branches) = session.fork_funded(&mut ledger, &launch, session.statement());
     // A seven-slot step starts on a 23-slot shard so that the remaining 16 can be completed.
     let branch = &branches[usize::from(width == TAIL_WIDTH)];
-    let tx = session.advance(coordinator.covenant(), branch, width, session.query_payload(branch.cursor, width))?;
+    let payload = session.query_payload(branch.cursor, width);
+    if width > FULL_WIDTH {
+        reject_input(
+            session.advance_with_key(coordinator.covenant(), branch, width, FULL_WIDTH, payload.clone()),
+            0,
+            "wrong companion for authorized alternate width",
+        );
+    }
+    let tx = session.advance(coordinator.covenant(), branch, width, payload)?;
     let (_, measurement) = ledger.accept_measured("query batch probe", tx);
     Ok(measurement)
 }

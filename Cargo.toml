@@ -14,6 +14,7 @@ path = "tests/stwo_staged.rs"
 argent = { git = "https://github.com/michaelsutton/argent-opcodes", rev = "3b9ce310776a2da98feca41e317444cb6f1b1578" }
 argent-runtime = { git = "https://github.com/michaelsutton/argent-opcodes", rev = "3b9ce310776a2da98feca41e317444cb6f1b1578" }
 blake2 = "0.10.6"
+blake2b_simd = "1.0.2"
 kaspa-consensus-core = { git = "https://github.com/michaelsutton/rusty-kaspa", rev = "8701782c218b1fc72a58ed6d2fdddd1aaa40b118" }
 kaspa-txscript = { git = "https://github.com/michaelsutton/rusty-kaspa", rev = "8701782c218b1fc72a58ed6d2fdddd1aaa40b118" }
 kaspa-txscript-errors = { git = "https://github.com/michaelsutton/rusty-kaspa", rev = "8701782c218b1fc72a58ed6d2fdddd1aaa40b118" }
