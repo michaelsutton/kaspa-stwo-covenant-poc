@@ -241,3 +241,75 @@ export, script verifier, and draft opcode implementation in Rusty Kaspa PR
 exact source revision and blob identity. The staged covenant contracts and
 external harness were adapted from the Argent experiment. See
 [LICENSE](LICENSE) and [the Kaspa license notice](licenses/rusty-kaspa-ISC.txt).
+
+## Flat fan-out experiment
+
+At nine or more lanes, every measured layout uses one setup fork, one query
+transaction per lane, and one join. Each sibling spend has its own actor and
+companion UTXOs. Once the fork and query context are known, the sibling
+transactions can be constructed and submitted independently. The join spends
+the coordinator and all completed query outputs to produce the accepted receipt.
+
+```mermaid
+flowchart LR
+    F[Fund] --> S[Setup and fork]
+    S --> Q4["16 parallel spends · 4 queries each"] --> J[Join]
+    S --> Q3["2 parallel spends · 3 queries each"] --> J
+    S -->|Coordinator UTXO| J
+    J --> A[Accepted receipt]
+```
+
+The 18-lane layout checks all 70 queries in one query round. The three-lane
+baseline needs three query rounds. The table counts funding, fork, query
+spends, and join. Byte counts are consensus estimates of full transactions,
+including scripts. The harness executes the covenants and checks the accepted
+receipt in a synthetic ledger. Live-node acceptance, mempool behavior,
+throughput, and latency remain unmeasured.
+
+| Lanes | Batches (count × queries) | Query rounds | Transactions | Fork bytes | Join bytes | Peak query bytes / transient mass | Run bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 7 × 8 + 2 × 7 | 3 | 12 | 47,432 | 4,476 | 229,328 / 917,312 | 2,058,813 |
+| 6 | 7 × 8 + 2 × 7 | 2 | 12 | 50,325 | 8,378 | 229,328 / 917,312 | 2,065,661 |
+| 9 | 7 × 8 + 2 × 7 | 1 | 12 | 53,206 | 12,269 | 229,328 / 917,312 | 2,072,592 |
+| 12 | 10 × 6 + 2 × 5 | 1 | 15 | 56,243 | 16,282 | 171,726 / 686,904 | 2,076,561 |
+| 14 | 14 × 5 | 1 | 17 | 58,396 | 19,049 | 142,925 / 571,700 | 2,079,427 |
+| 15 | 10 × 5 + 5 × 4 | 1 | 18 | 59,453 | 20,429 | 142,925 / 571,700 | 2,080,827 |
+| 18 | 16 × 4 + 2 × 3 | 1 | 21 | 59,890 | 20,130 | 113,995 / 455,980 | 2,075,572 |
+| 20 | 10 × 4 + 10 × 3 | 1 | 23 | 58,851 | 18,158 | 113,895 / 455,580 | 2,068,249 |
+
+At 18 lanes, two of the largest query spends use 911,960 of the 1,000,000
+transient mass allowed per block. That cap has room for one width-eight spend
+from the baseline at 917,312. The three-lane funding transaction here is 106
+bytes smaller than in [Measurements](#measurements) because the experiment
+funds only the companions it needs and omits the output used by a negative test.
+
+At 18 lanes, the generated contract removes the unused alternate-verifier
+fields and retains both batch verifier commitments. At 20 lanes, each query
+output pins the verifier for its own batch. Ten genesis covenant IDs each
+identify a pair of distinct query UTXOs. Each query spend checks its starting
+slot. The join authenticates each completed input by its expected endpoint,
+coordinator ID, and transcript. For the paired layout, the harness rejects a
+premature join and a join that swaps the two inputs under one ID. The changes
+reduce the 20-lane fork and join sizes compared with the 18-lane layout.
+
+### Reproduce the measurements
+
+Use the toolchain in [Quick start](#quick-start) and run from the repository
+root after cloning. Set `STWO_FANOUT_WIDTHS` to `3,6,9,12,14,15,18,20` to run
+every preset or pick a subset as shown below. The default is `3,9,14,18,20`.
+The three-lane preset compiles the checked-in Argent contract. The Rust test
+generates the wider Argent contracts from that source.
+[Baseline contract](examples/stwo_staged/verifier.ag), [experiment harness](tests/stwo_staged/fanout.rs)
+
+```sh
+git switch experiments/flat-fanout
+STWO_FANOUT_WIDTHS=9,18,20 cargo test --locked --test stwo_staged measure_real_fork_join -- --nocapture
+```
+
+In PowerShell, set the variable before invoking Cargo.
+
+```powershell
+git switch experiments/flat-fanout
+$env:STWO_FANOUT_WIDTHS = '9,18,20'
+cargo test --locked --test stwo_staged measure_real_fork_join -- --nocapture
+```

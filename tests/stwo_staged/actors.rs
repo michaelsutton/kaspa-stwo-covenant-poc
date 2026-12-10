@@ -411,3 +411,7 @@ pub(super) fn run(fixture: &Fixture) {
     );
     ledger.report();
 }
+
+#[cfg(test)]
+#[path = "fanout.rs"]
+mod fanout;
