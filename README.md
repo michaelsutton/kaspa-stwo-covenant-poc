@@ -11,18 +11,26 @@ config:
     rankSpacing: 24
     nodeSpacing: 22
     padding: 10
+    subGraphTitleMargin:
+      top: 4
+      bottom: 40
 ---
 flowchart LR
     F[Fund] --> S["Setup & fork"]
-    S --> Q4["16 transactions · 4 queries each"] --> J[Join]
-    S --> Q3["2 transactions · 3 queries each"] --> J
+    subgraph Q["18 parallel txs,<br/>3/4 queries each"]
+        Q1["Tx query 1"]
+        QN["…"]
+        Q18["Tx query 18"]
+    end
+    S --> Q1 --> J[Join]
+    S --> QN --> J
+    S --> Q18 --> J
     S -->|Coordinator UTXO| J
     J --> A[Accepted receipt UTXO]
 ```
 
-The two groups represent 18 independent query transactions in one query
-round. The local run uses 21 transactions including funding, the setup fork,
-and the join.
+In one query round, 16 transactions verify four queries each and two verify
+three. Funding, setup fork, and join bring the local run to 21 transactions.
 
 ## Parallelism
 
