@@ -1,9 +1,94 @@
 # Stwo verification in Kaspa covenants
 
-This proof of concept verifies 70 Cairo recursion Circle STARK openings on
-three parallel Kaspa covenant branches and joins them into one receipt.
-Argent defines the actors, state transitions, and lineage. P2SH companions
-run the cryptographic checks using draft BLAKE2s and QM31 opcodes.
+The measured 18-lane layout verifies 70 Cairo recursion Circle STARK openings
+in Kaspa covenants. Argent defines the actors, state transitions, and lineage.
+P2SH companions run the cryptographic checks using draft BLAKE2s and QM31 opcodes.
+
+```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 24
+    nodeSpacing: 22
+    padding: 10
+---
+flowchart LR
+    F[Fund] --> S["Setup & fork"]
+    S --> Q4["16 transactions · 4 queries each"] --> J[Join]
+    S --> Q3["2 transactions · 3 queries each"] --> J
+    S -->|Coordinator UTXO| J
+    J --> A[Accepted receipt UTXO]
+```
+
+The two groups represent 18 independent query transactions in one query
+round. The local run uses 21 transactions including funding, the setup fork,
+and the join.
+
+## Parallelism
+
+The fork gives each lane its own actor output. Each query transaction spends
+that output and its own companion UTXO, so the sibling spends can proceed
+once the fork and authenticated query context are known.
+
+After the fork is in their past, independent spends can be included in
+different parallel Kaspa DAG blocks, subject to block mass and other
+inclusion rules. Two width-eight baseline spends have a combined transient
+mass of 1,834,544, above the 1,000,000 limit of a single block. The harness
+measures transactions locally.
+
+The nine-lane preset verifies seven width-eight and two width-seven
+batches in one query round.
+[Flat fan-out measurements](#flat-fan-out-experiment)
+
+A hypothetical one-actor-per-query layout would expose 70 independent
+verification tasks. Larger forks would need to account for funding, storage,
+and join mass, potentially using a join tree.
+
+## Quick start
+
+Use Git, Rust 1.95 or newer, and a host C compiler and linker. On Windows,
+the MSVC Rust target uses Visual Studio Build Tools with C++ support. Cargo
+fetches the pinned public dependencies on the first build.
+
+```sh
+git clone https://github.com/michaelsutton/kaspa-stwo-covenant-poc
+cd kaspa-stwo-covenant-poc
+cargo test --locked --test stwo_staged -- --nocapture
+```
+
+The test compiles the baseline and fan-out Argent contracts, loads the bundled
+proof, and executes the resulting transactions in a synthetic funded ledger.
+Argent lowers the actors to Silverscript, which compiles their Kaspa Script.
+The compiler, Argent runtime, and harness use the same Rusty Kaspa revision.
+[Baseline contract](examples/stwo_staged/verifier.ag), [fan-out contracts](examples/stwo_staged/fanout), [Cargo manifest](Cargo.toml), [Cargo.lock](Cargo.lock)
+
+| Dependency | Revision |
+| --- | --- |
+| Argent | [`3b9ce310776a2da98feca41e317444cb6f1b1578`](https://github.com/michaelsutton/argent-opcodes/commit/3b9ce310776a2da98feca41e317444cb6f1b1578) |
+| Silverscript | [`bea517890749974f1ec2f25acca58c83c385d721`](https://github.com/michaelsutton/silverscript/commit/bea517890749974f1ec2f25acca58c83c385d721) |
+| Rusty Kaspa | [`8701782c218b1fc72a58ed6d2fdddd1aaa40b118`](https://github.com/michaelsutton/rusty-kaspa/commit/8701782c218b1fc72a58ed6d2fdddd1aaa40b118) |
+
+### Runnable variants
+
+| Checkout | Setup and query verification | Query transactions |
+| --- | --- | ---: |
+| `main` | P2SH companions with redeem-script hashes in actor state | [9–20 by preset](#flat-fan-out-experiment) |
+| `batched` | P2SH companions with full script public keys in actor state, seven or eight queries per spend | 9 |
+| `single-query` | Straight-line P2SH companions, one query per spend | 70 |
+| `direct-argent` | Fully unrolled Argent functions in the actor input, one query per spend | 70 |
+
+Check out any tag and rerun the same command. Every variant carries the
+contracts, integration harness, fixed circuit data, and identical proof fixture.
+
+```sh
+git switch --detach single-query   # or direct-argent or batched
+cargo test --locked --test stwo_staged -- --nocapture
+git switch main
+```
+
+## Transaction flow
+
+### Three-branch baseline
 
 ```mermaid
 ---
@@ -28,73 +113,8 @@ flowchart LR
     class R1,R2,R3 lane3
 ```
 
-Three query rounds with nine verification spends. The full run has 12 transactions.
-
-## Parallelism
-
-Once Setup authenticates the context, all 70 query ordinals can be checked
-independently. The measured layout gives three branches their own actor
-outputs and companion UTXOs. Each branch sequences three batches, while
-batches on different branches can advance in parallel. Funding, fork, one
-branch, and join give a longest dependency path of six transactions.
-
-After the fork is in their past, independent spends can be included in
-different parallel Kaspa DAG blocks, subject to block mass and other
-inclusion rules. Two measured width-eight spends have a combined transient
-mass of 1,834,544, above the 1,000,000 limit of a single block. The harness
-measures transactions locally.
-
-The nine-lane experiment verifies seven width-eight and two width-seven
-batches in one query round.
-[Flat fan-out measurements](https://github.com/michaelsutton/kaspa-stwo-covenant-poc/tree/experiments/flat-fanout#flat-fan-out-experiment)
-
-A hypothetical one-actor-per-query layout would expose 70 independent
-verification tasks. Larger forks would need to account for funding, storage,
-and join mass, potentially using a join tree.
-
-## Quick start
-
-Use Git, Rust 1.95 or newer, and a host C compiler and linker. On Windows,
-the MSVC Rust target uses Visual Studio Build Tools with C++ support. Cargo
-fetches the pinned public dependencies on the first build.
-
-```sh
-git clone https://github.com/michaelsutton/kaspa-stwo-covenant-poc
-cd kaspa-stwo-covenant-poc
-cargo test --locked --test stwo_staged -- --nocapture
-```
-
-The test compiles [the Argent contracts](examples/stwo_staged/verifier.ag),
-loads the bundled proof, and executes the resulting transactions in a
-synthetic funded ledger. Argent lowers the actors to Silverscript, which
-compiles their Kaspa Script. The compiler, Argent runtime, and harness use
-the same Rusty Kaspa revision. [Cargo manifest](Cargo.toml), [Cargo.lock](Cargo.lock)
-
-| Dependency | Revision |
-| --- | --- |
-| Argent | [`3b9ce310776a2da98feca41e317444cb6f1b1578`](https://github.com/michaelsutton/argent-opcodes/commit/3b9ce310776a2da98feca41e317444cb6f1b1578) |
-| Silverscript | [`bea517890749974f1ec2f25acca58c83c385d721`](https://github.com/michaelsutton/silverscript/commit/bea517890749974f1ec2f25acca58c83c385d721) |
-| Rusty Kaspa | [`8701782c218b1fc72a58ed6d2fdddd1aaa40b118`](https://github.com/michaelsutton/rusty-kaspa/commit/8701782c218b1fc72a58ed6d2fdddd1aaa40b118) |
-
-### Runnable variants
-
-| Checkout | Setup and query verification | Query transactions |
-| --- | --- | ---: |
-| `main` | P2SH companions with redeem-script hashes in actor state, seven or eight queries per spend | 9 |
-| `batched` | P2SH companions with full script public keys in actor state, seven or eight queries per spend | 9 |
-| `single-query` | Straight-line P2SH companions, one query per spend | 70 |
-| `direct-argent` | Fully unrolled Argent functions in the actor input, one query per spend | 70 |
-
-Check out any tag and rerun the same command. Every variant carries the
-contracts, integration harness, fixed circuit data, and identical proof fixture.
-
-```sh
-git switch --detach single-query   # or direct-argent or batched
-cargo test --locked --test stwo_staged -- --nocapture
-git switch main
-```
-
-## Transaction flow
+The baseline verifies nine batches in three query rounds. The full run has
+12 transactions, with six on its longest dependency path.
 
 Setup binds the preprocessed root and public output digest, checks
 Fiat–Shamir, proof of work, LogUp, and composition, then derives and
@@ -182,7 +202,7 @@ and alternate batch widths, and forged lineage or receipts.
 | Single-query companions (`single-query` tag) | 73 | 2,162,743 | 2,327,913 | 8,650,972 | 36.5 KAS |
 | Direct Argent (`direct-argent` tag) | 73 | 3,160,525 | 3,474,115 | 12,642,100 | 36.5 KAS |
 | Batched companions (`batched` tag) | 12 | 2,058,919 | 2,188,059 | 8,235,676 | 6 KAS |
-| Batched companions with redeem-script hashes (`main`) | 12 | 2,058,789 | 2,187,929 | 8,235,156 | 6 KAS |
+| Three-branch batched baseline (`main`) | 12 | 2,058,789 | 2,187,929 | 8,235,156 | 6 KAS |
 
 For the direct comparison, the single-query and direct Setup redeem scripts
 are 1,091 and 53,448 bytes. The Query redeem scripts are 330 and 27,958 bytes.
@@ -254,21 +274,11 @@ companion UTXOs. Once the fork and query context are known, the sibling
 transactions can be constructed and submitted independently. The join spends
 the coordinator and all completed query outputs to produce the accepted receipt.
 
-```mermaid
-flowchart LR
-    F[Fund] --> S[Setup and fork]
-    S --> Q4["16 parallel spends · 4 queries each"] --> J[Join]
-    S --> Q3["2 parallel spends · 3 queries each"] --> J
-    S -->|Coordinator UTXO| J
-    J --> A[Accepted receipt]
-```
-
-The 18-lane layout checks all 70 queries in one query round. The three-lane
-baseline needs three query rounds. The table counts funding, fork, query
-spends, and join. Byte counts are consensus estimates of full transactions,
-including scripts. The harness executes the covenants and checks the accepted
-receipt in a synthetic ledger. Live-node acceptance, mempool behavior,
-throughput, and latency remain unmeasured.
+The table counts funding, fork, query spends, and join. Byte counts are
+consensus estimates of full transactions, including scripts. The harness
+executes the covenants and checks the accepted receipt in a synthetic ledger.
+Live-node acceptance, mempool behavior, throughput, and latency remain
+unmeasured.
 
 | Lanes | Batches (count × queries) | Query rounds | Transactions | Fork bytes | Join bytes | Peak query bytes / transient mass | Run bytes |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -310,14 +320,12 @@ layouts, it also checks that the file matches the generator's output.
 [Baseline contract](examples/stwo_staged/verifier.ag), [experiment harness](tests/stwo_staged/fanout.rs)
 
 ```sh
-git switch experiments/flat-fanout
 STWO_FANOUT_WIDTHS=9,18,20 cargo test --locked --test stwo_staged measure_real_fork_join -- --nocapture
 ```
 
 In PowerShell, set the variable before invoking Cargo.
 
 ```powershell
-git switch experiments/flat-fanout
 $env:STWO_FANOUT_WIDTHS = '9,18,20'
 cargo test --locked --test stwo_staged measure_real_fork_join -- --nocapture
 ```
