@@ -268,14 +268,14 @@ throughput, and latency remain unmeasured.
 
 | Lanes | Batches (count × queries) | Query rounds | Transactions | Fork bytes | Join bytes | Peak query bytes / transient mass | Run bytes |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 3 | 7 × 8 + 2 × 7 | 3 | 12 | 47,432 | 4,476 | 229,328 / 917,312 | 2,058,813 |
-| 6 | 7 × 8 + 2 × 7 | 2 | 12 | 50,325 | 8,378 | 229,328 / 917,312 | 2,065,661 |
-| 9 | 7 × 8 + 2 × 7 | 1 | 12 | 53,206 | 12,269 | 229,328 / 917,312 | 2,072,592 |
-| 12 | 10 × 6 + 2 × 5 | 1 | 15 | 56,243 | 16,282 | 171,726 / 686,904 | 2,076,561 |
-| 14 | 14 × 5 | 1 | 17 | 58,396 | 19,049 | 142,925 / 571,700 | 2,079,427 |
-| 15 | 10 × 5 + 5 × 4 | 1 | 18 | 59,453 | 20,429 | 142,925 / 571,700 | 2,080,827 |
-| 18 | 16 × 4 + 2 × 3 | 1 | 21 | 59,890 | 20,130 | 113,995 / 455,980 | 2,075,572 |
-| 20 | 10 × 4 + 10 × 3 | 1 | 23 | 58,851 | 18,158 | 113,895 / 455,580 | 2,068,249 |
+| [3](examples/stwo_staged/verifier.ag) | 7 × 8 + 2 × 7 | 3 | 12 | 47,432 | 4,476 | 229,328 / 917,312 | 2,058,813 |
+| [6](examples/stwo_staged/fanout/verifier-6.ag) | 7 × 8 + 2 × 7 | 2 | 12 | 50,325 | 8,378 | 229,328 / 917,312 | 2,065,661 |
+| [9](examples/stwo_staged/fanout/verifier-9.ag) | 7 × 8 + 2 × 7 | 1 | 12 | 53,206 | 12,269 | 229,328 / 917,312 | 2,072,592 |
+| [12](examples/stwo_staged/fanout/verifier-12.ag) | 10 × 6 + 2 × 5 | 1 | 15 | 56,243 | 16,282 | 171,726 / 686,904 | 2,076,561 |
+| [14](examples/stwo_staged/fanout/verifier-14.ag) | 14 × 5 | 1 | 17 | 58,396 | 19,049 | 142,925 / 571,700 | 2,079,427 |
+| [15](examples/stwo_staged/fanout/verifier-15.ag) | 10 × 5 + 5 × 4 | 1 | 18 | 59,453 | 20,429 | 142,925 / 571,700 | 2,080,827 |
+| [18](examples/stwo_staged/fanout/verifier-18.ag) | 16 × 4 + 2 × 3 | 1 | 21 | 59,890 | 20,130 | 113,995 / 455,980 | 2,075,572 |
+| [20](examples/stwo_staged/fanout/verifier-20.ag) | 10 × 4 + 10 × 3 | 1 | 23 | 58,851 | 18,158 | 113,895 / 455,580 | 2,068,249 |
 
 At 18 lanes, two of the largest query spends use 911,960 of the 1,000,000
 transient mass allowed per block. That cap has room for one width-eight spend
@@ -297,8 +297,8 @@ reduce the 20-lane fork and join sizes compared with the 18-lane layout.
 Use the toolchain in [Quick start](#quick-start) and run from the repository
 root after cloning. Set `STWO_FANOUT_WIDTHS` to `3,6,9,12,14,15,18,20` to run
 every preset or pick a subset as shown below. The default is `3,9,14,18,20`.
-The three-lane preset compiles the checked-in Argent contract. The Rust test
-generates the wider Argent contracts from that source.
+The harness compiles the checked-in Argent contract for each preset. For wider
+layouts, it also checks that the file matches the generator's output.
 [Baseline contract](examples/stwo_staged/verifier.ag), [experiment harness](tests/stwo_staged/fanout.rs)
 
 ```sh
